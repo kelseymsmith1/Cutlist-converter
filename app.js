@@ -1,4 +1,4 @@
-import { readParts, matKey, suggestMaterial, suggestTape, resolve, checks, exportRows, description, roundedCount, hasTape, SCRIBE, codeMatchesTape, editPart, reconcileJob, JOB_KEY, TAPES, EDGE_NAMES, XLSX_HEADERS } from "./core.js";
+import { readParts, matKey, suggestMaterial, suggestTape, resolve, checks, exportRows, description, roundedCount, hasTape, SCRIBE, codeMatchesTape, editPart, reconcileJob, JOB_KEY, groupParts, isSectionRow, LOOSE, TAPES, EDGE_NAMES, XLSX_HEADERS } from "./core.js";
 
 const MAPS_KEY = "cwc-maps-v2";
 const CAT_KEY = "cwc-catalogue-v1";
@@ -156,12 +156,8 @@ function renderChecks() {
 function renderParts() {
   const issueByPart = new Map();
   for (const i of lastIssues) for (const id of i.parts || []) { const a = issueByPart.get(id) || []; a.push(i); issueByPart.set(id, a); }
-  const groups = new Map();
-  for (const p of parts) { const g = p.cab || "Individual parts"; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(p); }
-  const order = [...groups.keys()].sort((a, b) => (a === "Individual parts") - (b === "Individual parts") || a.localeCompare(b, undefined, { numeric: true }));
   let html = "";
-  for (const g of order) {
-    const ps = groups.get(g);
+  for (const [g, ps] of groupParts(parts)) {
     const allSel = ps.every(p => selected.has(p.id));
     html += `<tr class="group"><td class="chk"><input type="checkbox" class="gSel" data-g="${esc(g)}" ${allSel ? "checked" : ""} aria-label="Select ${esc(g)}"></td><td colspan="11">${esc(g)}<span class="sub">${ps.length} part${ps.length > 1 ? "s" : ""}</span></td></tr>`;
     for (const p of ps) {
@@ -193,10 +189,11 @@ function renderParts() {
 }
 
 function renderSummary() {
-  const rows = exportRows(parts, ctx());
+  const all = exportRows(parts, ctx());
+  const rows = all.filter(r => !isSectionRow(r)), sections = all.length - rows.length;
   const bad = lastIssues.filter(i => i.level === "bad").length, warn = lastIssues.filter(i => i.level === "warn").length;
   const rounded = roundedCount(parts);
-  $("summary").innerHTML = `<span class="pill ok">${parts.length} parts → ${rows.length} rows for CWorkshop</span>`
+  $("summary").innerHTML = `<span class="pill ok">${parts.length} parts → ${rows.length} rows${sections ? ` in ${sections} section${sections > 1 ? "s" : ""}` : ""} for CWorkshop</span>`
     + (bad ? `<span class="pill bad">${bad} to fix</span>` : `<span class="pill ok">Ready to download</span>`)
     + (warn ? `<span class="pill warn">${warn} to check</span>` : "")
     + (rounded ? `<span class="pill muted">${rounded} dimension${rounded > 1 ? "s" : ""} rounded to whole mm</span>` : "");
@@ -266,7 +263,7 @@ document.addEventListener("change", e => {
   else if (t.classList.contains("mCode")) { maps.mat[t.dataset.k] = { ...(maps.mat[t.dataset.k] || {}), code: codeFromInput(t.value), auto: false }; saveMaps(); render(); }
   else if (t.classList.contains("eRule")) { if (t.value === "") delete maps.edge[t.dataset.k]; else maps.edge[t.dataset.k] = t.value; saveMaps(); render(); }
   else if (t.classList.contains("pSel")) { t.checked ? selected.add(t.dataset.id) : selected.delete(t.dataset.id); render(); }
-  else if (t.classList.contains("gSel")) { const g = t.dataset.g; parts.filter(p => (p.cab || "Individual parts") === g).forEach(p => t.checked ? selected.add(p.id) : selected.delete(p.id)); render(); }
+  else if (t.classList.contains("gSel")) { const g = t.dataset.g; parts.filter(p => (p.cab || LOOSE) === g).forEach(p => t.checked ? selected.add(p.id) : selected.delete(p.id)); render(); }
   else if (t.id === "selAll") { parts.forEach(p => t.checked ? selected.add(p.id) : selected.delete(p.id)); render(); }
   else if (t.id === "file") { loadFile(t.files[0]); t.value = ""; }
 });

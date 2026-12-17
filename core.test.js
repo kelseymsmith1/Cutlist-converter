@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readParts, resolve, checks, exportRows, suggestTape, hasTape, description, editPart, reconcileJob, SCRIBE, TAPES, XLSX_HEADERS } from "./core.js";
+import { readParts, resolve, checks, exportRows as allRows, isSectionRow, groupParts, SECTION_MARK, LOOSE, suggestTape, hasTape, description, editPart, reconcileJob, SCRIBE, TAPES, XLSX_HEADERS } from "./core.js";
 
 const DECOR = { code: "W1000-ST9", name: "Premium White", brand: "Egger", core: "MFC", length: 2800, width: 2070 };
 const HEAD = "Sub-Assembly,Description,Copies,Thickness,Width,Length(w/Grain),Material Name,Can Rotate,Model,EB Bottom,EB Top,EB Left,EB Right";
@@ -21,6 +21,7 @@ function setup(rows, { edgeRules = {}, over = {}, decor = DECOR } = {}) {
   return { parts, ctx };
 }
 const byName = (parts, name) => parts.find(p => p.name === name);
+const exportRows = (parts, ctx) => allRows(parts, ctx).filter(r => !isSectionRow(r)); // parts only, no section headings
 const EDGE_COLS = [6, 7, 8, 9], FINISH = 10;
 const kinds = (parts, ctx) => checks(parts, ctx).map(i => i.kind);
 
@@ -224,4 +225,48 @@ test("names 5. a rename changes the export, not the id, other edits or which che
   // a rename alone is an edit; clearing it removes the edit
   editPart(ctx.job, parts[3], o => { o.name = ""; });
   assert.equal(ctx.job.over[parts[3].id], undefined);
+});
+
+/* ---------- sections ---------- */
+const names = rows => rows.map(r => (isSectionRow(r) ? "# " + r[0] : r[5]));
+
+test("each cabinet exports as a CWorkshop section, in table order, loose parts last", () => {
+  const { parts, ctx } = setup([["", "Plinth", ["B", "", "", ""]], ["Cab 10", "Shelf", ["B", "", "", ""]], ["Cab 2", "Door", ["B", "", "", ""]], ["Cab 10", "Back", ["", "", "", ""]]]);
+  const rows = allRows(parts, ctx);
+  assert.deepEqual(names(rows), ["# Cab 2", "Cab 2 Door", "# Cab 10", "Cab 10 Shelf", "Cab 10 Back", "# " + LOOSE, "Plinth"]);
+  assert.deepEqual(groupParts(parts).map(([g]) => g), ["Cab 2", "Cab 10", LOOSE]);
+  assert.deepEqual(rows[0], ["Cab 2", "", "", "", "", "", "", "", "", "", SECTION_MARK, ""]);
+  assert.equal(rows[0].length, XLSX_HEADERS.length);
+  assert.equal(XLSX_HEADERS[10], "Edge finish");
+});
+
+test("a cabinet with nothing to order gets no section", () => {
+  const { parts, ctx } = setup([["Cab 1", "Door", ["B", "", "", ""]], ["Cab 2", "Door", ["B", "", "", ""]]]);
+  parts[0].mat = "Not ordered"; ctx.maps.mat["Not ordered|18"] = { code: "", skip: true };
+  assert.deepEqual(names(allRows(parts, ctx)), ["# Cab 2", "Cab 2 Door"]);
+});
+
+test("loose parts only: no section headings", () => {
+  const { parts, ctx } = setup([["", "Plinth", ["B", "", "", ""]]]);
+  assert.deepEqual(names(allRows(parts, ctx)), ["Plinth"]);
+});
+
+test("identical parts merge inside a section, never across sections", () => {
+  // Long cabinet names cut to the same 30-character description used to merge together.
+  const a = "Utility Room Tall Cabinet Number One", b = "Utility Room Tall Cabinet Number Two";
+  const eb = ["B", "", "", ""];
+  const { parts, ctx } = setup([[a, "Shelf", eb], [a, "Shelf", eb], [b, "Shelf", eb]]);
+  const rows = allRows(parts, ctx);
+  assert.equal(rows.length, 4);
+  assert.equal(rows[1][4], 2);
+  assert.equal(rows[3][4], 1);
+  assert.equal(rows[1][5], rows[3][5]);
+});
+
+test("section names keep symbols and are cut to 50 characters", () => {
+  const sym = "Cab.1 (L/R) & Kid's £ é", long = "A very long cabinet name that goes well past the fifty limit";
+  const { parts, ctx } = setup([[sym, "Door", ["B", "", "", ""]], [long, "Door", ["B", "", "", ""]]]);
+  const heads = allRows(parts, ctx).filter(isSectionRow).map(r => r[0]);
+  assert.ok(heads.includes(sym));
+  assert.ok(heads.includes(long.slice(0, 50).trim()));
 });

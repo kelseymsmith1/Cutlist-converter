@@ -250,20 +250,48 @@ const sameSize = (a, b) => a.t === b.t && ((a.l === b.l && a.w === b.w) || (a.l 
 // Scribe and None both mean "no tape" when comparing a Left/Right pair.
 const pattern = r => r.edges.map(e => (e.v === SCRIBE ? "0" : e.v));
 
+/* ---------- Sections ---------- */
+export const LOOSE = "Individual parts";
+// Parts grouped by cabinet in display order: cabinets in natural order, loose parts last.
+// The Parts table and the export both use this, so they always match.
+export function groupParts(parts) {
+  const groups = new Map();
+  for (const p of parts) { const g = p.cab || LOOSE; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(p); }
+  return [...groups].sort(([a], [b]) => (a === LOOSE) - (b === LOOSE) || a.localeCompare(b, undefined, { numeric: true }));
+}
+
+// CWorkshop's uploader makes a section from a row with the name under "Decor code" and this
+// text under "Edge finish". Not in their template: it's how their own "Download cutting list"
+// writes sections, and uploading it back was checked on 17 Dec 2026.
+export const SECTION_MARK = "Section name";
+const SECTION_MAX = 50; // limit of the section name box on their site
+export const isSectionRow = row => row[10] === SECTION_MARK;
+const sectionRow = name => [name.replace(/\s+/g, " ").trim().slice(0, SECTION_MAX).trim(), "", "", "", "", "", "", "", "", "", SECTION_MARK, ""];
+
 /* ---------- Export ---------- */
+// Section heading rows, each followed by its parts. Identical parts merge within a section only.
 export function exportRows(parts, ctx) {
-  const rows = [];
+  const groups = groupParts(parts);
+  const useSections = groups.some(([g]) => g !== LOOSE); // a file of loose parts needs no headings
+  const out = [];
+  for (const [g, ps] of groups) {
+    const rows = partRows(ps, ctx);
+    if (!rows.length) continue; // nothing ordered from this cabinet
+    if (useSections) out.push(sectionRow(g));
+    out.push(...rows);
+  }
+  return out;
+}
+
+function partRows(parts, ctx) {
+  const m = new Map();
   for (const p of parts) {
     const r = resolve(p, ctx);
     if (r.skip) continue;
     const e = r.edges.map(x => (hasTape(x.v) ? parseFloat(x.v) : ""));
-    rows.push([r.code, p.t, p.l, p.w, p.qty, description(p, r.name).text, ...e, e.some(v => v !== "") ? "RD" : "", ""]);
-  }
-  // merge identical rows
-  const m = new Map();
-  for (const row of rows) {
+    const row = [r.code, p.t, p.l, p.w, p.qty, description(p, r.name).text, ...e, e.some(v => v !== "") ? "RD" : "", ""];
     const k = [...row.slice(0, 4), ...row.slice(5)].join("|");
-    if (m.has(k)) m.get(k)[4] += row[4]; else m.set(k, [...row]);
+    if (m.has(k)) m.get(k)[4] += row[4]; else m.set(k, row);
   }
   return [...m.values()];
 }

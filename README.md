@@ -7,7 +7,7 @@ Turns a CabinetSense (SketchUp) cutlist CSV into a CWorkshop cutting-list `.xlsx
 3. **Checks** – unmatched boards, Left/Right pairs that differ, 3-of-4 edges banded, visible parts with no banding, parts larger than the sheet.
 4. **Parts** – grouped by cabinet; click an edge to change it, click a part name to rename it (Enter or click away saves, Esc cancels, empty restores the CSV name), or tick parts and edit in bulk (edges, board, "no banding needed"). A rename goes into the exported description (cabinet name in front, 30 characters max); the Left/Right and hidden-part checks still use the CSV name.
 
-Download produces CWorkshop's 12-column template. Identical parts are merged; dimensions are rounded to whole mm; banded parts get edge finish `RD`.
+Download produces CWorkshop's 12-column template. Each cabinet becomes a named section (50 characters max), in the same order as the Parts table, with loose parts last under "Individual parts". Identical parts in the same section are merged; dimensions are rounded to whole mm; banded parts get edge finish `RD`.
 
 ## How it runs
 - Static site (`index.html`, `app.js`, `core.js`, `styles.css`) – the CSV never leaves the browser.
@@ -20,4 +20,5 @@ Import this repo in Vercel (no framework, no build command). Nothing to configur
 
 ## Notes
 - CabinetSense banding order Bottom, Top, Left, Right → L1, L2, W1, W2. Length = grain direction.
+- Sections aren't in CWorkshop's template. A section is a row with its name under Decor code and `Section name` under Edge finish, the format their own "Download cutting list" uses. Checked by uploading on 17 Dec 2026.
 - The catalogue endpoint is unofficial and may change.
