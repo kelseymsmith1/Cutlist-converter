@@ -3,9 +3,9 @@
 Turns a CabinetSense (SketchUp) cutlist CSV into a CWorkshop cutting-list `.xlsx`.
 
 1. **Boards** – each CabinetSense material is matched to a CWorkshop board (suggested automatically, remembered).
-2. **Edge tape** – each board + CabinetSense edge letter maps to a tape (suggested from the board type, remembered). X = Scribe, exported blank (no tape), like None.
+2. **Edge tape** – each board + CabinetSense edge code maps to a tape (remembered). A code that is a tape thickness (0.4, 0.6, 1, 2; also "0.40", "1.0") is used as that tape on any board; any other number (e.g. 0.8) is left unset and blocks download until you choose. A letter is suggested from the board type. X = Scribe, exported blank (no tape), like None. A saved rule or a change on the part always wins.
 3. **Checks** – unmatched boards, Left/Right pairs that differ, 3-of-4 edges banded, visible parts with no banding, parts larger than the sheet.
-4. **Parts** – grouped by cabinet; click an edge to change it, or tick parts and edit in bulk (edges, board, "no banding is right").
+4. **Parts** – grouped by cabinet; click an edge to change it, click a part name to rename it (Enter or click away saves, Esc cancels, empty restores the CSV name), or tick parts and edit in bulk (edges, board, "no banding needed"). A rename goes into the exported description (cabinet name in front, 30 characters max); the Left/Right and hidden-part checks still use the CSV name.
 
 Download produces CWorkshop's 12-column template. Identical parts are merged; dimensions are rounded to whole mm; banded parts get edge finish `RD`.
 
@@ -13,6 +13,7 @@ Download produces CWorkshop's 12-column template. Identical parts are merged; di
 - Static site (`index.html`, `app.js`, `core.js`, `styles.css`) – the CSV never leaves the browser.
 - `api/decors.js` – Vercel function that reads CWorkshop's catalogue from the search endpoint used by their own cutlist tool (no official API), cached at the edge for 24 h. The browser also keeps the last copy as a fallback.
 - Mappings and per-job edits are saved in the browser (localStorage).
+- Each part's id is a hash of its cabinet, name, material, thickness, length, width and edge codes (not quantity or row position), so edits stay with the right part when the CSV is re-exported with parts added or reordered. If a part has changed, its edits are dropped (not guessed) and listed in a notice after loading. Jobs saved before this change (keyed by row number) are not used.
 
 ## Deploy
 Import this repo in Vercel (no framework, no build command). Nothing to configure.

@@ -1,4 +1,4 @@
-import { readParts, matKey, suggestMaterial, suggestTape, resolve, checks, exportRows, description, roundedCount, hasTape, SCRIBE, TAPES, EDGE_NAMES, XLSX_HEADERS } from "./core.js";
+import { readParts, matKey, suggestMaterial, suggestTape, resolve, checks, exportRows, description, roundedCount, hasTape, SCRIBE, codeMatchesTape, editPart, reconcileJob, JOB_KEY, TAPES, EDGE_NAMES, XLSX_HEADERS } from "./core.js";
 
 const MAPS_KEY = "cwc-maps-v2";
 const CAT_KEY = "cwc-catalogue-v1";
@@ -16,10 +16,11 @@ let maps = store.get(MAPS_KEY, { mat: {}, edge: {} });
 let job = { over: {}, ignored: [] };
 const selected = new Set();
 let lastIssues = [];
+let editingName = null; // id of the part whose name is being edited
 
 const ctx = () => ({ maps, job, catByCode });
 const saveMaps = () => store.set(MAPS_KEY, maps);
-const saveJob = () => jobName && store.set("cwc-job:" + jobName, job);
+const saveJob = () => jobName && store.set(JOB_KEY + jobName, job);
 
 /* ---------- catalogue ---------- */
 function setCatalogue(list, fetchedAt, stale) {
@@ -52,8 +53,11 @@ function loadText(text, fileName) {
     parts = readParts(text);
   } catch (err) { toast(err.message); return; }
   jobName = parts.find(p => p.model)?.model || fileName.replace(/\.csv$/i, "").replace(/-CutlistPlus$/i, "");
-  job = store.get("cwc-job:" + jobName, { over: {}, ignored: [] });
-  selected.clear();
+  const { job: j, dropped } = reconcileJob(store.get(JOB_KEY + jobName, null), parts);
+  job = j;
+  if (dropped.length) saveJob();
+  showDropped(dropped);
+  selected.clear(); editingName = null;
   autoMatch();
   $("job").textContent = jobName;
   $("empty").hidden = true; $("work").hidden = false;
@@ -75,6 +79,14 @@ function autoMatch() {
     maps.mat[k] = { code: s ? s.code : "", auto: !!s, skip: false };
   }
   saveMaps();
+}
+
+function showDropped(dropped) {
+  const n = $("dropNotice");
+  n.hidden = !dropped.length;
+  if (!dropped.length) return;
+  n.querySelector(".txt").innerHTML = `<strong>Saved edits dropped for ${dropped.length} part${dropped.length > 1 ? "s" : ""}</strong> because ${dropped.length > 1 ? "they have" : "it has"} changed or ${dropped.length > 1 ? "are" : "is"} no longer in this CSV:
+    <ul>${dropped.map(d => `<li>${esc(d.cab ? d.cab + " " : "")}${esc(d.name)}</li>`).join("")}</ul>`;
 }
 
 /* ---------- rendering ---------- */
@@ -134,7 +146,7 @@ function renderChecks() {
   } else {
     $("issues").innerHTML = lastIssues.map(i => `<li class="${i.level}"><span class="txt">${esc(i.text)}${i.detail ? ` <span class="sub">${esc(i.detail)}</span>` : ""}</span>
       ${i.parts?.length ? `<button class="btn small" data-show="${esc(i.parts.join(","))}" type="button">Show</button>` : ""}
-      ${i.canMarkNone ? `<button class="btn small" data-none="${esc(i.parts[0])}" type="button">No banding is right</button>` : ""}
+      ${i.canMarkNone ? `<button class="btn small" data-none="${esc(i.parts[0])}" type="button">No banding needed</button>` : ""}
       ${i.level !== "bad" ? `<button class="btn small ghost" data-ignore="${esc(i.id)}" type="button">Ignore</button>` : ""}</li>`).join("");
   }
   const bad = lastIssues.filter(i => i.level === "bad").length, warn = lastIssues.filter(i => i.level === "warn").length;
@@ -156,17 +168,23 @@ function renderParts() {
       const r = resolve(p, ctx());
       const iss = issueByPart.get(p.id) || [];
       const ov = job.over[p.id] || {};
+      const nameCell = editingName === p.id
+        ? `<div class="pname-edit"><input type="text" class="pnameInput" data-id="${p.id}" value="${esc(r.name)}" placeholder="${esc(p.name)}" aria-label="Part name (Enter saves, Esc cancels)">
+            <span class="sub">CWorkshop gets: <span class="mono pprev">${esc(description(p, r.name).text)}</span></span></div>`
+        : `<button type="button" class="pname" data-id="${p.id}" title="Click to rename">${esc(r.name)}</button>`
+          + (r.renamed ? ` <span class="pill muted" title="CSV name: ${esc(p.name)}">renamed</span>` : "")
+          + (description(p, r.name).cut ? ' <span class="pill muted" title="Description will be cut to 30 characters">30+</span>' : "");
       html += `<tr class="part ${selected.has(p.id) ? "sel" : ""} ${r.skip ? "skip" : ""}" id="row-${p.id}">
-        <td class="chk"><input type="checkbox" class="pSel" data-id="${p.id}" ${selected.has(p.id) ? "checked" : ""} aria-label="Select ${esc(p.name)}"></td>
-        <td>${esc(p.name)}${description(p).cut ? ' <span class="pill muted" title="Description will be cut to 30 characters">30+</span>' : ""}</td>
+        <td class="chk"><input type="checkbox" class="pSel" data-id="${p.id}" ${selected.has(p.id) ? "checked" : ""} aria-label="Select ${esc(r.name)}"></td>
+        <td>${nameCell}</td>
         <td><span class="mono">${esc(r.skip ? "not ordered" : r.code || "—")}</span>${ov.code ? ' <span class="pill muted">changed</span>' : ""}</td>
         <td class="num">${p.t}</td><td class="num">${p.l}${p.grain ? '<span class="grain" title="Grain direction matters">↕</span>' : ""}</td><td class="num">${p.w}</td><td class="num">${p.qty}</td>
         ${r.edges.map((e, i) => {
           const cls = e.src === "missing" ? "missing" : e.src === "edit" ? "edit" : e.src === "suggest" ? "suggest" : e.src === "rule" ? "rule" : "";
           const v = e.v == null ? "?" : e.v === "0" ? "–" : e.v === SCRIBE ? "Scr" : e.v;
-          return `<td class="edge"><button type="button" class="ecell ${cls} ${e.v != null && !hasTape(e.v) ? "none" : ""}" data-id="${p.id}" data-i="${i}" title="${EDGE_NAMES[i]}${e.letter ? " · CabinetSense " + e.letter : ""}${e.v === SCRIBE ? " · Scribe: no tape" : ""}">${v}${e.letter ? `<sup>${esc(e.letter)}</sup>` : ""}</button></td>`;
+          return `<td class="edge"><button type="button" class="ecell ${cls} ${e.v != null && !hasTape(e.v) ? "none" : ""}" data-id="${p.id}" data-i="${i}" title="${EDGE_NAMES[i]}${e.letter ? " · CabinetSense code " + esc(e.letter) : ""}${e.v === SCRIBE ? " · Scribe: no tape" : ""}">${v}${e.letter && !codeMatchesTape(e.letter, e.v) ? `<sup>${esc(e.letter)}</sup>` : ""}</button></td>`;
         }).join("")}
-        <td><div class="flags">${ov.none ? '<span class="pill ok">no banding OK</span>' : ""}${iss.map(i => `<span class="pill ${i.level}" title="${esc(i.text)}">${i.level === "bad" ? "fix" : i.level === "warn" ? "check" : "note"}</span>`).join("")}</div></td>
+        <td><div class="flags">${ov.none ? '<span class="pill ok">no banding needed</span>' : ""}${iss.map(i => `<span class="pill ${i.level}" title="${esc(i.text)}">${i.level === "bad" ? "fix" : i.level === "warn" ? "check" : "note"}</span>`).join("")}</div></td>
       </tr>`;
     }
   }
@@ -192,7 +210,8 @@ function renderBulk() {
 }
 
 /* ---------- actions ---------- */
-function setOver(id, fn) { const o = job.over[id] || {}; fn(o); if (!o.code && !o.edges && !o.none) delete job.over[id]; else job.over[id] = o; }
+const partById = id => parts.find(x => x.id === id);
+function setOver(id, fn) { editPart(job, partById(id), fn); }
 
 function cycleEdge(id, i) {
   const p = parts.find(x => x.id === id); const r = resolve(p, ctx());
@@ -202,12 +221,39 @@ function cycleEdge(id, i) {
   saveJob(); render();
 }
 
+/* part names: Enter or leaving the box saves, Esc cancels, an empty box restores the CSV name */
+function startRename(id) {
+  editingName = id; render();
+  const inp = document.querySelector(`.pnameInput[data-id="${id}"]`);
+  if (inp) { inp.focus(); inp.select(); }
+}
+function endRename(id, value) {
+  if (editingName !== id) return; // already saved or cancelled
+  editingName = null;
+  if (value != null) { setOver(id, o => { o.name = value; }); saveJob(); }
+  render();
+  document.querySelector(`.pname[data-id="${id}"]`)?.focus();
+}
+document.addEventListener("keydown", e => {
+  const t = e.target; if (!t.classList?.contains("pnameInput")) return;
+  if (e.key === "Enter") { e.preventDefault(); endRename(t.dataset.id, t.value); }
+  else if (e.key === "Escape") { e.preventDefault(); endRename(t.dataset.id, null); }
+});
+document.addEventListener("focusout", e => { const t = e.target; if (t.classList?.contains("pnameInput")) endRename(t.dataset.id, t.value); });
+document.addEventListener("input", e => {
+  const t = e.target; if (!t.classList?.contains("pnameInput")) return;
+  const p = partById(t.dataset.id);
+  t.parentElement.querySelector(".pprev").textContent = description(p, t.value.trim() || p.name).text;
+});
+
 function codeFromInput(v) { return v.split(" — ")[0].trim().toUpperCase(); }
 
 document.addEventListener("click", e => {
   const t = e.target.closest("button, [data-show]");
   if (!t) return;
   if (t.classList.contains("ecell")) cycleEdge(t.dataset.id, +t.dataset.i);
+  else if (t.classList.contains("pname")) startRename(t.dataset.id);
+  else if (t.id === "dropDismiss") $("dropNotice").hidden = true;
   else if (t.dataset.show) showParts(t.dataset.show.split(","));
   else if (t.dataset.none) { setOver(t.dataset.none, o => { o.none = true; }); saveJob(); render(); }
   else if (t.dataset.ignore) { job.ignored.push(t.dataset.ignore); saveJob(); render(); }
@@ -241,7 +287,7 @@ $("bkSetBoard").onclick = () => {
   saveJob(); render();
 };
 $("bkNone").onclick = () => { selected.forEach(id => setOver(id, o => { o.none = true; })); saveJob(); render(); };
-$("bkReset").onclick = () => { selected.forEach(id => delete job.over[id]); saveJob(); render(); toast("Selected parts reset to the CSV."); };
+$("bkReset").onclick = () => { selected.forEach(id => delete job.over[id]); editingName = null; saveJob(); render(); toast("Selected parts reset to the CSV."); };
 $("bkClear").onclick = () => { selected.clear(); render(); };
 
 function showParts(ids) {

@@ -1,21 +1,26 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readParts, resolve, checks, exportRows, suggestTape, hasTape, SCRIBE, TAPES, XLSX_HEADERS } from "./core.js";
+import { readParts, resolve, checks, exportRows, suggestTape, hasTape, description, editPart, reconcileJob, SCRIBE, TAPES, XLSX_HEADERS } from "./core.js";
 
 const DECOR = { code: "W1000-ST9", name: "Premium White", brand: "Egger", core: "MFC", length: 2800, width: 2070 };
 const HEAD = "Sub-Assembly,Description,Copies,Thickness,Width,Length(w/Grain),Material Name,Can Rotate,Model,EB Bottom,EB Top,EB Left,EB Right";
 
-// rows: [cabinet, name, [bottom, top, left, right]]
-function setup(rows, { edgeRules = {}, over = {} } = {}) {
-  const csv = [HEAD, ...rows.map(([cab, name, eb]) => [cab, name, 1, 18, 500, 700, "W1000 ST9", "Yes", "Job", ...eb].join(","))].join("\n");
-  const parts = readParts(csv);
+const MDF = { code: "MDF-MR", name: "MR MDF", brand: "MDF Boards", core: "MDF", length: 2440, width: 1220 };
+const q = v => (/[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : v);
+// rows: [cabinet, name, [bottom, top, left, right], { qty, l, w }]
+const csvOf = rows => [HEAD, ...rows.map(([cab, name, eb, o = {}]) => [cab, name, o.qty ?? 1, 18, o.w ?? 500, o.l ?? 700, "W1000 ST9", "Yes", "Job", ...eb].map(q).join(","))].join("\n");
+// over keys "p1", "p2"... mean the 1st, 2nd... row.
+function setup(rows, { edgeRules = {}, over = {}, decor = DECOR } = {}) {
+  const parts = readParts(csvOf(rows));
+  const byRow = Object.fromEntries(Object.entries(over).map(([k, v]) => [/^p\d+$/.test(k) ? parts[k.slice(1) - 1].id : k, v]));
   const ctx = {
-    maps: { mat: { "W1000 ST9|18": { code: DECOR.code } }, edge: edgeRules },
-    job: { over },
-    catByCode: new Map([[DECOR.code, DECOR]]),
+    maps: { mat: decor ? { "W1000 ST9|18": { code: decor.code } } : {}, edge: edgeRules },
+    job: { over: byRow, ignored: [] },
+    catByCode: new Map([[DECOR.code, DECOR], [MDF.code, MDF]]),
   };
   return { parts, ctx };
 }
+const byName = (parts, name) => parts.find(p => p.name === name);
 const EDGE_COLS = [6, 7, 8, 9], FINISH = 10;
 const kinds = (parts, ctx) => checks(parts, ctx).map(i => i.kind);
 
@@ -106,4 +111,117 @@ test("a saved None rule for an X edge stays None", () => {
   const e = resolve(parts[0], ctx).edges[3];
   assert.equal(e.v, "0");
   assert.equal(e.src, "rule");
+});
+
+/* ---------- part ids ---------- */
+// Simulate saving a job, re-exporting the CSV, and loading it again.
+function reload(job, rows) {
+  const parts = readParts(csvOf(rows));
+  const { job: j, dropped } = reconcileJob(JSON.parse(JSON.stringify(job)), parts);
+  const ctx = { maps: { mat: { "W1000 ST9|18": { code: DECOR.code } }, edge: {} }, job: j, catByCode: new Map([[DECOR.code, DECOR]]) };
+  return { parts, ctx, dropped };
+}
+const BASE = [["Cab 1", "Shelf", ["B", "B", "", ""]], ["Cab 1", "Door", ["B", "B", "B", "B"]], ["Cab 2", "Shelf", ["B", "B", "", ""]]];
+
+test("ids 1. adding a row at the top, or reordering rows, keeps edits on the right parts", () => {
+  const { parts, ctx } = setup(BASE);
+  const shelf2 = parts[2];
+  editPart(ctx.job, shelf2, o => { o.edges = [null, null, "2", null]; o.name = "Top shelf"; });
+  ctx.job.ignored.push("none:" + parts[1].id, "mat:W1000 ST9|18");
+
+  for (const rows of [[["Cab 0", "Plinth", ["", "", "", ""]], ...BASE], [BASE[2], BASE[0], BASE[1]]]) {
+    const r = reload(ctx.job, rows);
+    assert.deepEqual(r.dropped, []);
+    const moved = r.parts.find(p => p.cab === "Cab 2");
+    const res = resolve(moved, r.ctx);
+    assert.equal(res.edges[2].v, "2");
+    assert.equal(res.name, "Top shelf");
+    for (const p of r.parts) if (p !== moved) { assert.equal(resolve(p, r.ctx).edges[2].src === "edit", false); assert.equal(resolve(p, r.ctx).renamed, false); }
+    assert.deepEqual(r.ctx.job.ignored, ctx.job.ignored);
+  }
+});
+
+test("ids 2. changing a part's size drops its edit, reports it, and doesn't move it", () => {
+  const { parts, ctx } = setup(BASE);
+  editPart(ctx.job, parts[0], o => { o.edges = ["2", null, null, null]; });
+  ctx.job.ignored.push("none:" + parts[0].id, "none:" + parts[1].id);
+  const rows = [[...BASE[0].slice(0, 3), { l: 720 }], BASE[1], BASE[2]];
+  const r = reload(ctx.job, rows);
+  assert.deepEqual(r.dropped.map(d => [d.cab, d.name]), [["Cab 1", "Shelf"]]);
+  assert.deepEqual(r.ctx.job.over, {});
+  for (const p of r.parts) assert.ok(resolve(p, r.ctx).edges.every(e => e.src !== "edit"));
+  assert.deepEqual(r.ctx.job.ignored, ["none:" + parts[1].id]); // the ignored check for the changed part is gone
+});
+
+test("ids 3. identical parts get different ids; ids are safe with commas, quotes and spaces", () => {
+  const odd = 'Door, "tall" left & <b>';
+  const { parts } = setup([["Cab 1", odd, ["B", "", "", ""]], ["Cab 1", odd, ["B", "", "", ""]], ["Cab 1", odd, ["B", "", "", ""]], ["Cab 1", "Shelf", ["", "", "", ""]]]);
+  assert.equal(parts[0].name, odd);
+  const ids = parts.map(p => p.id);
+  assert.equal(new Set(ids).size, 4);
+  assert.deepEqual(ids.slice(1, 3), [ids[0] + "-1", ids[0] + "-2"]);
+  for (const id of ids) assert.match(id, /^[A-Za-z0-9-]+$/);
+  // quantity is not part of the id
+  assert.equal(setup([["Cab 1", "Shelf", ["", "", "", ""], { qty: 4 }]]).parts[0].id, ids[3]);
+});
+
+/* ---------- numeric edge codes ---------- */
+test("codes 4. numeric edge codes pick that tape; others unchanged", () => {
+  const mfc = setup([["Cab 1", "Door", ["0.4", "1.0", "0.40", "2"]]]);
+  assert.deepEqual(resolve(mfc.parts[0], mfc.ctx).edges.map(e => e.v), ["0.4", "1", "0.4", "2"]);
+  const mdf = setup([["Cab 1", "Door", ["2", "", "", ""]]], { decor: MDF });
+  assert.equal(resolve(mdf.parts[0], mdf.ctx).edges[0].v, "2");
+  // no board matched yet
+  const none = setup([["Cab 1", "Door", ["0.6", "1.0", "", ""]]], { decor: null });
+  assert.deepEqual(resolve(none.parts[0], none.ctx).edges.slice(0, 2).map(e => e.v), ["0.6", "1"]);
+  // 0.8 is not a tape: unset, and blocks download
+  const odd = setup([["Cab 1", "Door", ["0.8", "1", "1", "1"]]]);
+  assert.equal(resolve(odd.parts[0], odd.ctx).edges[0].src, "missing");
+  assert.ok(checks(odd.parts, odd.ctx).some(i => i.kind === "edge" && i.level === "bad"));
+  // a saved rule and a manual edit beat the number
+  const ruled = setup([["Cab 1", "Door", ["0.4", "0.8", "", ""]]], { edgeRules: { [DECOR.code + "|0.4"]: "1", [DECOR.code + "|0.8"]: "0.6" }, over: { p1: { edges: [null, null, "2", null] } } });
+  assert.deepEqual(resolve(ruled.parts[0], ruled.ctx).edges.map(e => e.v), ["1", "0.6", "2", "0"]);
+  // letters as before
+  assert.equal(suggestTape(DECOR, "P"), "1");
+  assert.equal(suggestTape(DECOR, "S"), "1");
+  assert.equal(suggestTape(MDF, "P"), "0.4");
+  assert.equal(suggestTape(MDF, "S"), "0.4");
+  assert.equal(suggestTape(null, "P"), null);
+  assert.equal(suggestTape(MDF, "X"), SCRIBE);
+});
+
+/* ---------- part names ---------- */
+test("names 5. a rename changes the export, not the id, other edits or which checks appear", () => {
+  const rows = [["Cab 1", "Left End", ["B", "B", "B", ""]], ["Cab 1", "Right End", ["B", "B", "", ""]], ["Cab 1", "Gable", ["", "", "", ""]], ["Cab 1", "Back", ["", "", "", ""]]];
+  const { parts, ctx } = setup(rows);
+  const before = checks(parts, ctx).map(i => i.id).sort();
+  assert.ok(before.some(i => i.startsWith("pair:")) && before.includes("none:" + parts[2].id) && !before.includes("none:" + parts[3].id));
+
+  const left = parts[0], id = left.id;
+  editPart(ctx.job, left, o => { o.edges = [null, "2", null, null]; });
+  const withEdit = checks(parts, ctx).map(i => i.id).sort();
+  editPart(ctx.job, left, o => { o.name = "  Tall side panel with a long name "; });
+  editPart(ctx.job, parts[2], o => { o.name = "Back panel" }); // would hide the no-banding check if the new name were used
+  editPart(ctx.job, parts[3], o => { o.name = "Front" });     // would show it
+  assert.equal(readParts(csvOf(rows))[0].id, id);
+  const r = resolve(left, ctx);
+  assert.equal(r.name, "Tall side panel with a long name");
+  assert.equal(r.edges[1].v, "2");
+  assert.equal(ctx.job.over[id].csv.name, "Left End");
+  const row = exportRows(parts, ctx).find(x => x[5].startsWith("Cab 1 Tall"));
+  assert.equal(row[5], description(left, r.name).text);
+  assert.equal(row[5], "Cab 1 Tall side panel with a l");
+  assert.equal(row[7], 2);
+  const after = checks(parts, ctx);
+  assert.deepEqual(after.map(i => i.id).filter(i => !i.startsWith("desc:")).sort(), withEdit.filter(i => !i.startsWith("desc:")));
+  assert.ok(after.find(i => i.id === "none:" + parts[2].id).text.includes("Back panel"));
+
+  // clearing restores the CSV name; the edge edit stays
+  editPart(ctx.job, left, o => { o.name = ""; });
+  assert.equal(resolve(left, ctx).name, "Left End");
+  assert.equal(resolve(left, ctx).renamed, false);
+  assert.equal(resolve(left, ctx).edges[1].v, "2");
+  // a rename alone is an edit; clearing it removes the edit
+  editPart(ctx.job, parts[3], o => { o.name = ""; });
+  assert.equal(ctx.job.over[parts[3].id], undefined);
 });

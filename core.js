@@ -48,8 +48,8 @@ export function readParts(text) {
   const miss = Object.entries(need).filter(([, i]) => i < 0).map(([n]) => n);
   if (miss.length) throw new Error("This doesn't look like a CabinetSense cutlist. Missing column: " + miss.join(", ") + ".");
 
-  const parts = [];
-  rows.slice(1).forEach((r, idx) => {
+  const parts = [], seen = new Map();
+  rows.slice(1).forEach(r => {
     const g = i => (i >= 0 ? (r[i] ?? "").trim() : "");
     let letters;
     if (C.eb.every(i => i >= 0)) letters = C.eb.map(i => g(i));
@@ -58,20 +58,33 @@ export function readParts(text) {
     letters = letters.map(e => (e === "0" || e === "-" || e === "*" ? "" : e.toUpperCase()));
     const raw = { t: parseFloat(g(C.t)), l: parseFloat(g(C.l)), w: parseFloat(g(C.w)) };
     const sub = g(C.sub), desc = g(C.desc);
+    const cab = sub && sub !== desc ? sub : "", name = desc || sub || "Part", mat = g(C.mat);
+    // Id from what the part is, not where it sits in the file, so saved edits survive a re-export.
+    // Quantity is left out on purpose. Identical parts get -1, -2...
+    const base = "p" + hash(JSON.stringify([cab, name, mat, raw.t, raw.l, raw.w, ...letters]));
+    const n = seen.get(base) || 0; seen.set(base, n + 1);
     parts.push({
-      id: "p" + (idx + 1),
-      cab: sub && sub !== desc ? sub : "",
-      name: desc || sub || "Part",
+      id: n ? base + "-" + n : base,
+      cab,
+      name,
       qty: parseInt(g(C.qty)) || 1,
       raw,
       t: round(raw.t), l: round(raw.l), w: round(raw.w),
-      mat: g(C.mat),
+      mat,
       grain: g(C.rot).toLowerCase() === "no",
       letters,
       model: g(C.model),
     });
   });
   return parts;
+}
+// cyrb53: a small 53-bit string hash, written out in base 36 (letters and digits only).
+function hash(str) {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 }
 const round = n => (isFinite(n) ? Math.round(n) : NaN);
 export const roundedCount = parts => parts.reduce((n, p) => n + ["t", "l", "w"].filter(k => isFinite(p.raw[k]) && Math.abs(p.raw[k] - p[k]) > 0.001).length, 0);
@@ -95,10 +108,18 @@ export function suggestMaterial(name, catalogue) {
 }
 
 /* ---------- Edges ---------- */
-// Suggested tape for a board + CabinetSense edge letter.
+// An edge code that is a tape thickness (0.4, "0.40", "1.0"...), as opposed to a letter.
+const NUMERIC = /^(\d+\.?\d*|\.\d+)$/;
+const tapeForNumber = code => TAPES.find(t => t.v !== SCRIBE && parseFloat(t.v) === parseFloat(code))?.v ?? null;
+// True when a numeric edge code says the same thing as the tape shown.
+export const codeMatchesTape = (code, v) => NUMERIC.test(code || "") && v != null && v !== SCRIBE && parseFloat(code) === parseFloat(v);
+
+// Suggested tape for a board + CabinetSense edge code.
+// A number is the tape itself, whatever the board; an unknown number stays unset (null).
 export function suggestTape(decor, letter) {
   if (!letter) return "0";
   if (letter === "X") return SCRIBE;
+  if (NUMERIC.test(letter)) return tapeForNumber(letter);
   if (!decor) return null;
   const b = (decor.brand || "").toLowerCase();
   if (b === "mdf boards") return "0.4";
@@ -121,12 +142,46 @@ export function resolve(p, ctx) {
     const s = suggestTape(decor, letter);
     return { v: s, src: s == null ? "missing" : "suggest", letter };
   });
-  return { code, decor, skip: !!mm.skip && !ov.code, edges, noneOk: !!ov.none };
+  return { code, decor, skip: !!mm.skip && !ov.code, edges, noneOk: !!ov.none, name: ov.name || p.name, renamed: !!ov.name };
+}
+
+/* ---------- Saved job edits ---------- */
+export const JOB_KEY = "cwc-job-v2:"; // v1 keyed edits by row number and is never read
+const PART_CHECK = /^(edge|pair|partial|none|desc|size):(.+)$/;
+
+// Change one part's saved edits. Keeps the CSV cabinet and name with them, so a dropped
+// edit can be reported. Empty fields are removed, and so is the edit once nothing is left.
+export function editPart(job, p, fn) {
+  const o = { ...(job.over[p.id] || {}) };
+  fn(o);
+  o.name = (o.name || "").trim();
+  if (!o.name || o.name === p.name) delete o.name;
+  if (o.edges && o.edges.every(v => v == null)) delete o.edges;
+  if (!o.code) delete o.code;
+  if (!o.none) delete o.none;
+  delete o.csv;
+  if (!o.code && !o.edges && !o.none && !o.name) delete job.over[p.id];
+  else job.over[p.id] = { ...o, csv: { cab: p.cab, name: p.name } };
+}
+
+// Match a saved job to the parts in the file just loaded. Edits for parts that are no longer
+// there (or have changed, which gives a new id) are dropped and returned, never guessed onto
+// another part. Ignored checks for missing parts are dropped too.
+export function reconcileJob(saved, parts) {
+  const ids = new Set(parts.map(p => p.id));
+  const over = {}, dropped = [];
+  for (const [id, o] of Object.entries(saved?.over || {})) {
+    if (ids.has(id)) over[id] = o;
+    else dropped.push({ id, cab: o.csv?.cab || "", name: o.csv?.name || "(unknown part)" });
+  }
+  const ignored = (saved?.ignored || []).filter(k => { const m = PART_CHECK.exec(k); return !m || ids.has(m[2]); });
+  return { job: { over, ignored }, dropped };
 }
 
 /* ---------- Description ---------- */
-export function description(p) {
-  const raw = p.cab ? p.cab + " " + p.name : p.name;
+// name: the part name to use (a rename), defaulting to the CSV name.
+export function description(p, name = p.name) {
+  const raw = p.cab ? p.cab + " " + name : name;
   const clean = raw.replace(/[^A-Za-z0-9 \-+.&]/g, " ").replace(/\s+/g, " ").trim();
   return { text: clean.slice(0, 30).trim(), cut: clean.length > 30 };
 }
@@ -144,9 +199,9 @@ export function checks(parts, ctx) {
 
   // 2. Edges with no tape decided (unknown board)
   for (const p of live) if (R.get(p.id).edges.some(e => e.src === "missing") && R.get(p.id).code)
-    out.push({ id: "edge:" + p.id, level: "bad", kind: "edge", text: `${label(p)}: edge tape not set`, parts: [p.id] });
+    out.push({ id: "edge:" + p.id, level: "bad", kind: "edge", text: `${label(p, R)}: edge tape not set`, parts: [p.id] });
 
-  // 3. Left/Right pairs that don't match
+  // 3. Left/Right pairs that don't match (by CSV name, so a rename can't switch this on or off)
   const done = new Set();
   for (const p of live) {
     if (!/\bleft\b/i.test(p.name)) continue;
@@ -157,7 +212,7 @@ export function checks(parts, ctx) {
     const a = pattern(R.get(p.id)), b = pattern(R.get(twin.id));
     const mirrored = [b[0], b[1], b[3], b[2]];
     if (a.join() !== b.join() && a.join() !== mirrored.join())
-      out.push({ id: "pair:" + p.id, level: "warn", kind: "pair", text: `${label(p)} and ${twin.name} have different banding`, parts: [p.id, twin.id] });
+      out.push({ id: "pair:" + p.id, level: "warn", kind: "pair", text: `${label(p, R)} and ${R.get(twin.id).name} have different banding`, parts: [p.id, twin.id] });
   }
 
   // 4. Three edges banded the same, one empty (not a scribe)
@@ -168,29 +223,29 @@ export function checks(parts, ctx) {
     const emptyIdx = vals.findIndex(v => !hasTape(v));
     if (emptyIdx < 0 || vals[emptyIdx] !== "0") continue; // the fourth edge is Scribe or undecided
     if (banded.length === 3 && new Set(banded).size === 1 && p.letters[emptyIdx] !== "X" && r.edges[emptyIdx].src === "csv")
-      out.push({ id: "partial:" + p.id, level: "warn", kind: "partial", text: `${label(p)}: ${EDGE_NAMES[emptyIdx]} has no banding, the other three do`, parts: [p.id] });
+      out.push({ id: "partial:" + p.id, level: "warn", kind: "partial", text: `${label(p, R)}: ${EDGE_NAMES[emptyIdx]} has no banding, the other three do`, parts: [p.id] });
   }
 
-  // 5. No banding at all on a part that doesn't look hidden
+  // 5. No banding at all on a part that doesn't look hidden (by CSV name)
   for (const p of live) {
     const r = R.get(p.id); if (r.noneOk) continue;
     if (r.edges.every(e => e.v === "0") && !HIDDEN_PART.test(p.name) && !r.edges.some(e => e.v === SCRIBE))
-      out.push({ id: "none:" + p.id, level: "warn", kind: "none", text: `${label(p)} has no banding`, parts: [p.id], canMarkNone: true });
+      out.push({ id: "none:" + p.id, level: "warn", kind: "none", text: `${label(p, R)} has no banding`, parts: [p.id], canMarkNone: true });
   }
 
   // 6. Descriptions over 30 characters
-  for (const p of live) if (description(p).cut) out.push({ id: "desc:" + p.id, level: "info", kind: "desc", text: `${label(p)}: description cut to 30 characters`, parts: [p.id] });
+  for (const p of live) if (description(p, R.get(p.id).name).cut) out.push({ id: "desc:" + p.id, level: "info", kind: "desc", text: `${label(p, R)}: description cut to 30 characters`, parts: [p.id] });
 
   // 7. Parts bigger than the sheet
   for (const p of live) {
     const d = R.get(p.id).decor; if (!d || !d.length) continue;
     const big = Math.max(p.l, p.w), small = Math.min(p.l, p.w);
     const fits = p.grain ? p.l <= d.length && p.w <= d.width : big <= Math.max(d.length, d.width) && small <= Math.min(d.length, d.width);
-    if (!fits) out.push({ id: "size:" + p.id, level: "bad", kind: "size", text: `${label(p)} (${p.l} × ${p.w}) is bigger than a ${d.length} × ${d.width} sheet`, parts: [p.id] });
+    if (!fits) out.push({ id: "size:" + p.id, level: "bad", kind: "size", text: `${label(p, R)} (${p.l} × ${p.w}) is bigger than a ${d.length} × ${d.width} sheet`, parts: [p.id] });
   }
   return out;
 }
-const label = p => (p.cab ? p.cab + " " : "") + p.name;
+const label = (p, R) => (p.cab ? p.cab + " " : "") + R.get(p.id).name;
 const sameSize = (a, b) => a.t === b.t && ((a.l === b.l && a.w === b.w) || (a.l === b.w && a.w === b.l));
 // Scribe and None both mean "no tape" when comparing a Left/Right pair.
 const pattern = r => r.edges.map(e => (e.v === SCRIBE ? "0" : e.v));
@@ -202,7 +257,7 @@ export function exportRows(parts, ctx) {
     const r = resolve(p, ctx);
     if (r.skip) continue;
     const e = r.edges.map(x => (hasTape(x.v) ? parseFloat(x.v) : ""));
-    rows.push([r.code, p.t, p.l, p.w, p.qty, description(p).text, ...e, e.some(v => v !== "") ? "RD" : "", ""]);
+    rows.push([r.code, p.t, p.l, p.w, p.qty, description(p, r.name).text, ...e, e.some(v => v !== "") ? "RD" : "", ""]);
   }
   // merge identical rows
   const m = new Map();

@@ -84,6 +84,14 @@ th.edge,td.edge{text-align:center;width:58px;padding-left:3px;padding-right:3px}
 .ecell.edit{border:2px solid var(--accent);background:var(--accent-soft)}
 .ecell.missing{border-color:var(--bad);background:var(--bad-soft);color:var(--bad)}
 .ecell sup{position:absolute;top:1px;right:3px;font:600 9px var(--f-body);color:var(--muted)}
+.pname{font:inherit;color:inherit;background:none;border:0;padding:2px 0;cursor:text;text-align:left;border-bottom:1px dashed transparent}
+.pname:hover{border-bottom-color:var(--muted)}
+.pname-edit{display:grid;gap:3px}
+.pname-edit input[type=text]{min-width:220px}
+.notice{display:flex;gap:12px;align-items:flex-start;padding:10px 12px;border-radius:8px;background:var(--warn-soft);color:var(--warn);font-size:13px}
+.notice .txt{flex:1}
+.notice ul{margin:4px 0 0;padding-left:18px}
+.notice .btn{color:var(--ink)}
 .flags{display:flex;gap:4px;flex-wrap:wrap}
 .legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--muted)}
 .sw{display:inline-block;width:14px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px;border:1px solid var(--line);background:var(--bg)}
