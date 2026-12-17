@@ -2,5 +2,8 @@
   "name": "cutlist-converter",
   "private": true,
   "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
   "description": "Turns CabinetSense cutlist CSVs into CWorkshop cutting-list uploads."
 }

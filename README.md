@@ -3,7 +3,7 @@
 Turns a CabinetSense (SketchUp) cutlist CSV into a CWorkshop cutting-list `.xlsx`.
 
 1. **Boards** – each CabinetSense material is matched to a CWorkshop board (suggested automatically, remembered).
-2. **Edge tape** – each board + CabinetSense edge letter maps to a tape (suggested from the board type, remembered). X = scribe = no tape.
+2. **Edge tape** – each board + CabinetSense edge letter maps to a tape (suggested from the board type, remembered). X = Scribe, exported blank (no tape), like None.
 3. **Checks** – unmatched boards, Left/Right pairs that differ, 3-of-4 edges banded, visible parts with no banding, parts larger than the sheet.
 4. **Parts** – grouped by cabinet; click an edge to change it, or tick parts and edit in bulk (edges, board, "no banding is right").
 

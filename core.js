@@ -9,7 +9,11 @@ export const TAPES = [
   { v: "0.6", label: "0.6 veneer" },
   { v: "1", label: "1 ABS" },
   { v: "2", label: "2 ABS" },
+  { v: "scribe", label: "Scribe (no tape)" },
 ];
+// Scribe: an edge left raw for scribing on site. Not a CWorkshop code; exports blank like None.
+export const SCRIBE = "scribe";
+export const hasTape = v => v != null && v !== "0" && v !== SCRIBE;
 export const XLSX_HEADERS = ["Decor code", "Thickness", "Length", "Width", "Quantity", "Description", "L1", "L2", "W1", "W2", "Edge finish", "Customer note"];
 const HIDDEN_PART = /\b(back|support|suport|rail|batten|cleat|noggin|stretcher|spacer|filler support)\b/i;
 
@@ -94,7 +98,7 @@ export function suggestMaterial(name, catalogue) {
 // Suggested tape for a board + CabinetSense edge letter.
 export function suggestTape(decor, letter) {
   if (!letter) return "0";
-  if (letter === "X") return "0"; // scribe edge
+  if (letter === "X") return SCRIBE;
   if (!decor) return null;
   const b = (decor.brand || "").toLowerCase();
   if (b === "mdf boards") return "0.4";
@@ -160,8 +164,9 @@ export function checks(parts, ctx) {
   for (const p of live) {
     const r = R.get(p.id); if (r.noneOk || r.edges.some(e => e.src === "edit")) continue;
     const vals = r.edges.map(e => e.v);
-    const banded = vals.filter(v => v && v !== "0");
-    const emptyIdx = vals.findIndex(v => v === "0");
+    const banded = vals.filter(hasTape);
+    const emptyIdx = vals.findIndex(v => !hasTape(v));
+    if (emptyIdx < 0 || vals[emptyIdx] !== "0") continue; // the fourth edge is Scribe or undecided
     if (banded.length === 3 && new Set(banded).size === 1 && p.letters[emptyIdx] !== "X" && r.edges[emptyIdx].src === "csv")
       out.push({ id: "partial:" + p.id, level: "warn", kind: "partial", text: `${label(p)}: ${EDGE_NAMES[emptyIdx]} has no banding, the other three do`, parts: [p.id] });
   }
@@ -169,7 +174,7 @@ export function checks(parts, ctx) {
   // 5. No banding at all on a part that doesn't look hidden
   for (const p of live) {
     const r = R.get(p.id); if (r.noneOk) continue;
-    if (r.edges.every(e => e.v === "0") && !HIDDEN_PART.test(p.name) && !p.letters.includes("X"))
+    if (r.edges.every(e => e.v === "0") && !HIDDEN_PART.test(p.name) && !r.edges.some(e => e.v === SCRIBE))
       out.push({ id: "none:" + p.id, level: "warn", kind: "none", text: `${label(p)} has no banding`, parts: [p.id], canMarkNone: true });
   }
 
@@ -187,7 +192,8 @@ export function checks(parts, ctx) {
 }
 const label = p => (p.cab ? p.cab + " " : "") + p.name;
 const sameSize = (a, b) => a.t === b.t && ((a.l === b.l && a.w === b.w) || (a.l === b.w && a.w === b.l));
-const pattern = r => r.edges.map(e => e.v);
+// Scribe and None both mean "no tape" when comparing a Left/Right pair.
+const pattern = r => r.edges.map(e => (e.v === SCRIBE ? "0" : e.v));
 
 /* ---------- Export ---------- */
 export function exportRows(parts, ctx) {
@@ -195,7 +201,7 @@ export function exportRows(parts, ctx) {
   for (const p of parts) {
     const r = resolve(p, ctx);
     if (r.skip) continue;
-    const e = r.edges.map(x => (x.v && x.v !== "0" ? parseFloat(x.v) : ""));
+    const e = r.edges.map(x => (hasTape(x.v) ? parseFloat(x.v) : ""));
     rows.push([r.code, p.t, p.l, p.w, p.qty, description(p).text, ...e, e.some(v => v !== "") ? "RD" : "", ""]);
   }
   // merge identical rows

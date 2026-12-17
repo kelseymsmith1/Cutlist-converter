@@ -1,4 +1,4 @@
-import { readParts, matKey, suggestMaterial, suggestTape, resolve, checks, exportRows, description, roundedCount, TAPES, EDGE_NAMES, XLSX_HEADERS } from "./core.js";
+import { readParts, matKey, suggestMaterial, suggestTape, resolve, checks, exportRows, description, roundedCount, hasTape, SCRIBE, TAPES, EDGE_NAMES, XLSX_HEADERS } from "./core.js";
 
 const MAPS_KEY = "cwc-maps-v2";
 const CAT_KEY = "cwc-catalogue-v1";
@@ -163,8 +163,8 @@ function renderParts() {
         <td class="num">${p.t}</td><td class="num">${p.l}${p.grain ? '<span class="grain" title="Grain direction matters">↕</span>' : ""}</td><td class="num">${p.w}</td><td class="num">${p.qty}</td>
         ${r.edges.map((e, i) => {
           const cls = e.src === "missing" ? "missing" : e.src === "edit" ? "edit" : e.src === "suggest" ? "suggest" : e.src === "rule" ? "rule" : "";
-          const v = e.v == null ? "?" : e.v === "0" ? "–" : e.v;
-          return `<td class="edge"><button type="button" class="ecell ${cls} ${e.v === "0" ? "none" : ""}" data-id="${p.id}" data-i="${i}" title="${EDGE_NAMES[i]}${e.letter ? " · CabinetSense " + e.letter : ""}">${v}${e.letter ? `<sup>${esc(e.letter)}</sup>` : ""}</button></td>`;
+          const v = e.v == null ? "?" : e.v === "0" ? "–" : e.v === SCRIBE ? "Scr" : e.v;
+          return `<td class="edge"><button type="button" class="ecell ${cls} ${e.v != null && !hasTape(e.v) ? "none" : ""}" data-id="${p.id}" data-i="${i}" title="${EDGE_NAMES[i]}${e.letter ? " · CabinetSense " + e.letter : ""}${e.v === SCRIBE ? " · Scribe: no tape" : ""}">${v}${e.letter ? `<sup>${esc(e.letter)}</sup>` : ""}</button></td>`;
         }).join("")}
         <td><div class="flags">${ov.none ? '<span class="pill ok">no banding OK</span>' : ""}${iss.map(i => `<span class="pill ${i.level}" title="${esc(i.text)}">${i.level === "bad" ? "fix" : i.level === "warn" ? "check" : "note"}</span>`).join("")}</div></td>
       </tr>`;
