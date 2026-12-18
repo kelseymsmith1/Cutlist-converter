@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readParts, resolve, checks, exportRows as allRows, isSectionRow, groupParts, SECTION_MARK, LOOSE, suggestTape, hasTape, description, editPart, reconcileJob, SCRIBE, TAPES, XLSX_HEADERS } from "./core.js";
+import { readParts, resolve, checks, exportRows as allRows, isSectionRow, groupParts, SECTION_MARK, LOOSE, suggestTape, hasTape, description, editPart, reconcileJob, inOrder, isRemoved, sprayList, SCRIBE, TAPES, XLSX_HEADERS } from "./core.js";
 
 const DECOR = { code: "W1000-ST9", name: "Premium White", brand: "Egger", core: "MFC", length: 2800, width: 2070 };
 const HEAD = "Sub-Assembly,Description,Copies,Thickness,Width,Length(w/Grain),Material Name,Can Rotate,Model,EB Bottom,EB Top,EB Left,EB Right";
@@ -269,4 +269,94 @@ test("section names keep symbols and are cut to 50 characters", () => {
   const heads = allRows(parts, ctx).filter(isSectionRow).map(r => r[0]);
   assert.ok(heads.includes(sym));
   assert.ok(heads.includes(long.slice(0, 50).trim()));
+});
+
+/* ---------- removing parts from the order ---------- */
+const remove = (job, p) => editPart(job, p, o => { o.removed = true; });
+
+test("remove 1. a removed part is missing from the export, the spray list and the checks", () => {
+  // Left/Right pair that differs, a part with no banding, and an edge with no tape decided.
+  const rows = [["Cab 1", "Left End", ["B", "B", "B", ""]], ["Cab 1", "Right End", ["B", "B", "", ""]], ["Cab 1", "Gable", ["", "", "", ""]], ["Cab 1", "Door", ["0.8", "1", "1", "1"]]];
+  const { parts, ctx } = setup(rows);
+  assert.deepEqual(new Set(kinds(parts, ctx)), new Set(["pair", "partial", "none", "edge"]));
+  for (const i of [1, 2, 3]) remove(ctx.job, parts[i]);
+  assert.ok(!kinds(parts, ctx).some(k => ["pair", "none", "edge"].includes(k)));
+  assert.deepEqual(names(allRows(parts, ctx)), ["# Cab 1", "Cab 1 Left End"]);
+  assert.equal(sprayList(parts, ctx, "Job").rows.length, 1);
+  assert.equal(inOrder(parts, ctx.job).length, 1);
+});
+
+test("remove 2. a board that only removed parts use doesn't block anything", () => {
+  const { parts, ctx } = setup([["Cab 1", "Door", ["B", "", "", ""]], ["Cab 1", "Plinth", ["B", "", "", ""]]]);
+  parts[1].mat = "Unknown board"; // no CWorkshop code for it
+  const bad = () => checks(parts, ctx).filter(i => i.level === "bad").map(i => i.kind);
+  assert.deepEqual(bad(), ["material"]);
+  remove(ctx.job, parts[1]);
+  assert.deepEqual(bad(), []);
+});
+
+test("remove 3. a cabinet with every part removed gets no section", () => {
+  const { parts, ctx } = setup([["Cab 1", "Door", ["B", "", "", ""]], ["Cab 1", "Shelf", ["B", "", "", ""]], ["Cab 2", "Door", ["B", "", "", ""]]]);
+  remove(ctx.job, parts[0]); remove(ctx.job, parts[1]);
+  assert.deepEqual(names(allRows(parts, ctx)), ["# Cab 2", "Cab 2 Door"]);
+  remove(ctx.job, parts[2]);
+  assert.deepEqual(allRows(parts, ctx), []);
+});
+
+test("remove 4. removing one of two identical parts leaves the other, whatever the quantity", () => {
+  const row = ["Cab 1", "Shelf", ["B", "", "", ""], { qty: 3 }];
+  const { parts, ctx } = setup([row, row]);
+  assert.equal(exportRows(parts, ctx)[0][4], 6); // merged
+  remove(ctx.job, parts[1]);
+  const out = exportRows(parts, ctx);
+  assert.equal(out.length, 1);
+  assert.equal(out[0][4], 3);
+  assert.ok(!isRemoved(parts[0], ctx.job));
+});
+
+test("remove 5. survives reconcileJob; restoring keeps the other edits", () => {
+  const { parts, ctx } = setup(BASE);
+  editPart(ctx.job, parts[1], o => { o.edges = ["2", null, null, null]; o.name = "Tall door"; o.code = MDF.code; });
+  remove(ctx.job, parts[1]);
+  const r = reload(ctx.job, BASE);
+  assert.deepEqual(r.dropped, []);
+  const door = r.parts[1];
+  assert.ok(isRemoved(door, r.ctx.job));
+  assert.equal(exportRows(r.parts, r.ctx).length, 2);
+  editPart(r.ctx.job, door, o => { delete o.removed; });
+  assert.ok(!isRemoved(door, r.ctx.job));
+  const res = resolve(door, r.ctx);
+  assert.deepEqual([res.edges[0].v, res.name, res.code], ["2", "Tall door", MDF.code]);
+  assert.equal(exportRows(r.parts, r.ctx).length, 3);
+  // a removal on its own is an edit; restoring it leaves nothing saved
+  remove(r.ctx.job, r.parts[0]);
+  assert.deepEqual(Object.keys(r.ctx.job.over[r.parts[0].id]), ["removed", "csv"]);
+  editPart(r.ctx.job, r.parts[0], o => { delete o.removed; });
+  assert.equal(r.ctx.job.over[r.parts[0].id], undefined);
+});
+
+test("remove 6. setting a board on a removed part doesn't bring it back", () => {
+  const { parts, ctx } = setup([["Cab 1", "Door", ["B", "", "", ""]], ["Cab 1", "Shelf", ["B", "", "", ""]]]);
+  parts[1].mat = "Not ordered"; ctx.maps.mat["Not ordered|18"] = { code: "", skip: true };
+  remove(ctx.job, parts[1]);
+  editPart(ctx.job, parts[1], o => { o.code = MDF.code; }); // would cancel `skip`
+  assert.ok(isRemoved(parts[1], ctx.job));
+  assert.equal(resolve(parts[1], ctx).skip, false);
+  assert.deepEqual(names(allRows(parts, ctx)), ["# Cab 1", "Cab 1 Door"]);
+});
+
+test("remove 7. a removed part whose size changed is reported as removed and now back", () => {
+  const { parts, ctx } = setup(BASE);
+  remove(ctx.job, parts[0]);
+  editPart(ctx.job, parts[1], o => { o.edges = ["2", null, null, null]; });
+  const r = reload(ctx.job, [[...BASE[0].slice(0, 3), { l: 720 }], BASE[1], BASE[2]]);
+  assert.deepEqual(r.dropped.map(d => [d.cab, d.name, d.removed, d.back]), [["Cab 1", "Shelf", true, true]]);
+  assert.equal(exportRows(r.parts, r.ctx).length, 3);
+  assert.ok(!isRemoved(r.parts[0], r.ctx.job));
+  // gone from the file altogether: still reported as removed, but not as back
+  const g = reload(ctx.job, [BASE[1], BASE[2]]);
+  assert.deepEqual(g.dropped.map(d => [d.name, d.removed, d.back]), [["Shelf", true, false]]);
+  // an ordinary dropped edit isn't marked as removed
+  const e = reload(ctx.job, [BASE[0], [...BASE[1].slice(0, 3), { l: 720 }], BASE[2]]);
+  assert.deepEqual(e.dropped.map(d => [d.name, !!d.removed]), [["Door", false]]);
 });

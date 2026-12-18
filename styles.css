@@ -97,6 +97,11 @@ th.edge,td.edge{text-align:center;width:58px;padding-left:3px;padding-right:3px}
 .sw{display:inline-block;width:14px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px;border:1px solid var(--line);background:var(--bg)}
 .sw-suggest{border-style:dashed;border-color:var(--muted)}
 .sw-edit{border:2px solid var(--accent);background:var(--accent-soft)}
+td.rm{width:1%;text-align:right}
+.removed summary{cursor:pointer;font-weight:600;color:var(--muted);padding:4px 0}
+.removed-in{display:grid;gap:8px;margin-top:6px}
+.removed-in .hint{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .grain{color:var(--muted);font-size:11px;margin-left:3px}
 
 /* spray */
@@ -127,5 +132,6 @@ td.spray select.edit{border:2px solid var(--accent);background:var(--accent-soft
 #bkBoard{min-width:220px;width:240px}
 
 .foot{color:var(--muted);font-size:12px}
-.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:90px;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:13px;z-index:20;max-width:calc(100% - 32px)}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:90px;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:13px;z-index:20;max-width:calc(100% - 32px);display:flex;gap:12px;align-items:center}
+.toast .btn{background:transparent;color:var(--bg);border-color:var(--muted)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}

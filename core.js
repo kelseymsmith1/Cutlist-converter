@@ -167,6 +167,12 @@ export function resolve(p, ctx) {
 }
 
 /* ---------- Saved job edits ---------- */
+// A part taken off the order by hand. Separate from a material's `skip` ("not ordered from
+// CWorkshop"): choosing a board cancels `skip`, never this.
+export const isRemoved = (p, job) => !!job.over[p.id]?.removed;
+// The parts still on the order. Everything that counts, checks or exports starts from this.
+export const inOrder = (parts, job) => parts.filter(p => !isRemoved(p, job));
+
 export const JOB_KEY = "cwc-job-v2:"; // v1 keyed edits by row number and is never read
 const PART_CHECK = /^(edge|pair|partial|none|desc|size|side|face|twin):(.+)$/;
 
@@ -181,20 +187,27 @@ export function editPart(job, p, fn) {
   if (!o.code) delete o.code;
   if (!o.none) delete o.none;
   if (!o.spray) delete o.spray;
+  if (!o.removed) delete o.removed;
   delete o.csv;
-  if (!o.code && !o.edges && !o.none && !o.name && !o.spray) delete job.over[p.id];
+  if (!o.code && !o.edges && !o.none && !o.name && !o.spray && !o.removed) delete job.over[p.id];
   else job.over[p.id] = { ...o, csv: { cab: p.cab, name: p.name } };
 }
 
 // Match a saved job to the parts in the file just loaded. Edits for parts that are no longer
 // there (or have changed, which gives a new id) are dropped and returned, never guessed onto
 // another part. Ignored checks for missing parts are dropped too.
+// A dropped part that had been removed is back on the order if it has only changed: `back` is
+// set when the file has a part with the same cabinet and CSV name and no saved edit of its own.
 export function reconcileJob(saved, parts) {
   const ids = new Set(parts.map(p => p.id));
+  const savedOver = saved?.over || {};
   const over = {}, dropped = [];
-  for (const [id, o] of Object.entries(saved?.over || {})) {
-    if (ids.has(id)) over[id] = o;
-    else dropped.push({ id, cab: o.csv?.cab || "", name: o.csv?.name || "(unknown part)" });
+  for (const [id, o] of Object.entries(savedOver)) {
+    if (ids.has(id)) { over[id] = o; continue; }
+    const cab = o.csv?.cab || "", name = o.csv?.name || "(unknown part)";
+    const d = { id, cab, name };
+    if (o.removed) { d.removed = true; d.back = parts.some(p => p.cab === cab && p.name === name && !(p.id in savedOver)); }
+    dropped.push(d);
   }
   const ignored = (saved?.ignored || []).filter(k => { const m = PART_CHECK.exec(k); return !m || ids.has(m[2]); });
   return { job: { over, ignored, surf: saved?.surf || {}, sheen: saved?.sheen || "" }, dropped };
@@ -210,6 +223,7 @@ export function description(p, name = p.name) {
 
 /* ---------- Checks ---------- */
 export function checks(parts, ctx) {
+  parts = inOrder(parts, ctx.job);
   const out = [];
   const R = new Map(parts.map(p => [p.id, resolve(p, ctx)]));
   const live = parts.filter(p => !R.get(p.id).skip);
@@ -319,7 +333,7 @@ const sectionRow = name => [name.replace(/\s+/g, " ").trim().slice(0, SECTION_MA
 /* ---------- Export ---------- */
 // The rows being ordered. Identical parts merge within a section only, and never if their spray differs.
 export function exportItems(parts, ctx) {
-  const groups = groupParts(parts);
+  const groups = groupParts(inOrder(parts, ctx.job));
   const useSections = groups.some(([g]) => g !== LOOSE); // a file of loose parts needs no headings
   return groups.flatMap(([g, ps]) => {
     const m = new Map(), section = useSections ? sectionRow(g)[0] : "";

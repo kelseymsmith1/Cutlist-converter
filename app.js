@@ -1,4 +1,4 @@
-import { readParts, matKey, autoMatch as matchBoards, suggestTape, resolve, checks, exportRows, exportItems, sprayList, description, roundedCount, hasTape, SCRIBE, codeMatchesTape, editPart, reconcileJob, JOB_KEY, groupParts, isSectionRow, LOOSE, TAPES, EDGE_NAMES, XLSX_HEADERS } from "./core.js";
+import { readParts, matKey, autoMatch as matchBoards, suggestTape, resolve, checks, exportRows, exportItems, sprayList, description, roundedCount, hasTape, SCRIBE, codeMatchesTape, editPart, reconcileJob, inOrder, isRemoved, JOB_KEY, groupParts, isSectionRow, LOOSE, TAPES, EDGE_NAMES, XLSX_HEADERS } from "./core.js";
 import { SPRAY_TYPES, SHEENS, surfacesIn, surfaceFor, sprayChoices, sprayLabel, sprayTotals, sprayedArea, coreKey } from "./spray.js";
 import { FARROW_AND_BALL } from "./paints.js";
 
@@ -21,6 +21,7 @@ let lastIssues = [];
 let editingName = null; // id of the part whose name is being edited
 
 const ctx = () => ({ maps, job, catByCode });
+const live = () => inOrder(parts, job); // the parts still on the order
 const saveMaps = () => store.set(MAPS_KEY, maps);
 const saveJob = () => jobName && store.set(JOB_KEY + jobName, job);
 
@@ -83,7 +84,9 @@ function showDropped(dropped) {
   n.hidden = !dropped.length;
   if (!dropped.length) return;
   n.querySelector(".txt").innerHTML = `<strong>Saved edits dropped for ${dropped.length} part${dropped.length > 1 ? "s" : ""}</strong> because ${dropped.length > 1 ? "they have" : "it has"} changed or ${dropped.length > 1 ? "are" : "is"} no longer in this CSV:
-    <ul>${dropped.map(d => `<li>${esc(d.cab ? d.cab + " " : "")}${esc(d.name)}</li>`).join("")}</ul>`;
+    <ul>${dropped.map(d => `<li>${esc(d.cab ? d.cab + " " : "")}${esc(d.name)}${d.removed ? d.back
+      ? " <strong>had been removed from the order and is now back in it.</strong> Remove it again if it still shouldn't be ordered."
+      : " had been removed from the order." : ""}</li>`).join("")}</ul>`;
 }
 
 /* ---------- rendering ---------- */
@@ -95,7 +98,7 @@ function render() {
 
 function renderMaterials() {
   const mats = new Map();
-  for (const p of parts) { const k = matKey(p); const m = mats.get(k) || { name: p.mat, t: p.t, n: 0 }; m.n += p.qty; mats.set(k, m); }
+  for (const p of live()) { const k = matKey(p); const m = mats.get(k) || { name: p.mat, t: p.t, n: 0 }; m.n += p.qty; mats.set(k, m); }
   let missing = 0;
   $("matBody").innerHTML = [...mats].map(([k, m], i) => {
     const mm = maps.mat[k] || {};
@@ -118,7 +121,7 @@ function renderMaterials() {
 const gbp = n => "£" + Math.round(n).toLocaleString("en-GB");
 const m2 = n => n.toFixed(2) + " m²";
 function renderSpray() {
-  const surfaces = surfacesIn(parts);
+  const surfaces = surfacesIn(live());
   const any = surfaces.length > 0;
   $("sprayNone").hidden = any; $("sprayBox").hidden = !any; $("sheenBox").hidden = !any;
   $("sprayTotals").hidden = true;
@@ -151,7 +154,7 @@ function renderSpray() {
 
 function renderEdges() {
   const combos = new Map();
-  for (const p of parts) {
+  for (const p of live()) {
     const r = resolve(p, ctx()); if (r.skip || !r.code) continue;
     p.letters.forEach(l => { if (!l) return; const k = r.code + "|" + l; const c = combos.get(k) || { code: r.code, letter: l, n: 0, decor: r.decor }; c.n += p.qty; combos.set(k, c); });
   }
@@ -191,21 +194,21 @@ function renderChecks() {
 const blocking = () => lastIssues.filter(i => i.level === "bad" && i.for !== "spray");
 
 function renderParts() {
-  const choices = sprayChoices(parts, job);
+  const inUse = live(), choices = sprayChoices(inUse, job);
   const sprayCell = (p, r) => {
     const s = r.spray, known = choices.some(c => c.v === s.choice);
     return `<select class="sPart ${s.status !== "ok" && !r.skip ? "missing" : ""} ${s.src === "edit" ? "edit" : ""}" data-id="${p.id}" title="${esc(sprayLabel(s))}" aria-label="Spray for ${esc(r.name)}" ${r.skip ? "disabled" : ""}>
       ${known ? "" : `<option value="" selected>${esc(sprayLabel(s))}</option>`}${choices.map(c => `<option value="${esc(c.v)}" ${c.v === s.choice ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select>`;
   };
-  const anySpray = surfacesIn(parts).length > 0;
+  const anySpray = surfacesIn(inUse).length > 0;
   $("partTable").classList.toggle("nospray", !anySpray);
   const issueByPart = new Map();
   for (const i of lastIssues) for (const id of i.parts || []) { const a = issueByPart.get(id) || []; a.push(i); issueByPart.set(id, a); }
   let html = "";
-  for (const [g, ps] of groupParts(parts)) {
+  for (const [g, ps] of groupParts(inUse)) {
     const allSel = ps.every(p => selected.has(p.id));
     const m2s = ps.reduce((n, p) => { const r = resolve(p, ctx()); return n + (r.skip ? 0 : sprayedArea({ ...p, spray: r.spray })); }, 0);
-    html += `<tr class="group"><td class="chk"><input type="checkbox" class="gSel" data-g="${esc(g)}" ${allSel ? "checked" : ""} aria-label="Select ${esc(g)}"></td><td colspan="12">${esc(g)}<span class="sub">${ps.length} part${ps.length > 1 ? "s" : ""}${m2s ? ` · ${m2s.toFixed(4)} m² sprayed` : ""}</span></td></tr>`;
+    html += `<tr class="group"><td class="chk"><input type="checkbox" class="gSel" data-g="${esc(g)}" ${allSel ? "checked" : ""} aria-label="Select ${esc(g)}"></td><td colspan="13">${esc(g)}<span class="sub">${ps.length} part${ps.length > 1 ? "s" : ""}${m2s ? ` · ${m2s.toFixed(4)} m² sprayed` : ""}</span></td></tr>`;
     for (const p of ps) {
       const r = resolve(p, ctx());
       const iss = issueByPart.get(p.id) || [];
@@ -228,34 +231,50 @@ function renderParts() {
         }).join("")}
         <td class="spray">${sprayCell(p, r)}</td>
         <td><div class="flags">${ov.none ? '<span class="pill ok">no banding needed</span>' : ""}${iss.map(i => `<span class="pill ${i.level}" title="${esc(i.text)}">${i.level === "bad" ? "fix" : i.level === "warn" ? "check" : "note"}</span>`).join("")}</div></td>
+        <td class="rm"><button type="button" class="btn small ghost pRemove" data-id="${p.id}" aria-label="Remove ${esc(r.name)} from the order">Remove</button></td>
       </tr>`;
     }
   }
-  $("partBody").innerHTML = html;
-  $("selAll").checked = parts.length > 0 && parts.every(p => selected.has(p.id));
+  $("partBody").innerHTML = html || `<tr><td colspan="14" class="hint">Every part has been removed from the order.</td></tr>`;
+  $("selAll").checked = inUse.length > 0 && inUse.every(p => selected.has(p.id));
+  renderRemoved();
+}
+
+// Parts taken off the order, collapsed under the Parts table.
+function renderRemoved() {
+  const gone = parts.filter(p => isRemoved(p, job));
+  $("removed").hidden = !gone.length;
+  $("removedSum").textContent = `Removed (${gone.length})`;
+  $("removedBody").innerHTML = groupParts(gone).flatMap(([g, ps]) => ps.map(p => {
+    const r = resolve(p, ctx());
+    return `<tr><td>${esc(g)}</td><td>${esc(r.name)}</td><td class="num">${p.l} × ${p.w} × ${p.t}</td><td class="num">${p.qty}</td>
+      <td><button type="button" class="btn small pRestore" data-id="${p.id}" aria-label="Restore ${esc(r.name)}">Restore</button></td></tr>`;
+  })).join("");
 }
 
 function renderSummary() {
   const all = exportRows(parts, ctx());
   const rows = all.filter(r => !isSectionRow(r)), sections = all.length - rows.length;
   const bad = blocking().length, warn = lastIssues.filter(i => i.level === "warn").length;
-  const rounded = roundedCount(parts);
-  $("summary").innerHTML = `<span class="pill ok">${parts.length} parts → ${rows.length} rows${sections ? ` in ${sections} section${sections > 1 ? "s" : ""}` : ""} for CWorkshop</span>`
+  const inUse = live(), gone = parts.length - inUse.length;
+  const rounded = roundedCount(inUse);
+  $("summary").innerHTML = `<span class="pill ok">${inUse.length} part${inUse.length === 1 ? "" : "s"} → ${rows.length} rows${sections ? ` in ${sections} section${sections > 1 ? "s" : ""}` : ""} for CWorkshop</span>`
     + (bad ? `<span class="pill bad">${bad} to fix</span>` : `<span class="pill ok">Ready to download</span>`)
     + (warn ? `<span class="pill warn">${warn} to check</span>` : "")
+    + (gone ? `<span class="pill muted">${gone} removed</span>` : "")
     + (rounded ? `<span class="pill muted">${rounded} dimension${rounded > 1 ? "s" : ""} rounded to whole mm</span>` : "");
   $("dlBtn").disabled = bad > 0 || !rows.length;
   $("dlBtn").title = bad ? "Fix the red items in Checks first" : "";
   const allBad = lastIssues.filter(i => i.level === "bad").length;
-  $("sprayBtn").hidden = !surfacesIn(parts).length;
+  $("sprayBtn").hidden = !surfacesIn(inUse).length;
   $("sprayBtn").disabled = allBad > 0 || !exportItems(parts, ctx()).some(i => i.spray.mode);
   $("sprayBtn").title = allBad ? "Fix the red items in Checks first" : "";
 }
 
 function renderBulk() {
   $("bulk").hidden = selected.size === 0;
-  const cur = $("bkSpray").value, ch = sprayChoices(parts, job);
-  $("bkSprayGroup").hidden = !surfacesIn(parts).length;
+  const cur = $("bkSpray").value, ch = sprayChoices(live(), job);
+  $("bkSprayGroup").hidden = !surfacesIn(live()).length;
   $("bkSpray").innerHTML = ch.map(c => `<option value="${esc(c.v)}" ${c.v === cur ? "selected" : ""}>${esc(c.label)}</option>`).join("");
   $("bulkCount").textContent = `${selected.size} part${selected.size === 1 ? "" : "s"} selected`;
 }
@@ -274,6 +293,35 @@ function setSpray(id, v) {
   if (resolve(partById(id), ctx()).spray.choice !== v) setOver(id, o => { o.spray = v; });
 }
 function setOver(id, fn) { editPart(job, partById(id), fn); }
+
+/* removing parts from the order: no popup, a toast with Undo instead */
+function removeParts(ids) {
+  if (!ids.length) return;
+  const before = Object.fromEntries(ids.map(id => [id, job.over[id]])); // exactly as they were, for Undo
+  const next = nextRemoveButton(ids);
+  ids.forEach(id => { setOver(id, o => { o.removed = true; }); selected.delete(id); });
+  if (ids.includes(editingName)) editingName = null;
+  saveJob(); render();
+  (next && document.querySelector(`.pRemove[data-id="${next}"]`) || $("selAll")).focus();
+  const n = ids.length;
+  toast(`${n} part${n > 1 ? "s" : ""} removed from the order.`, { label: "Undo", fn: () => {
+    for (const [id, o] of Object.entries(before)) { if (o) job.over[id] = o; else delete job.over[id]; }
+    saveJob(); render(); toast(`${n} part${n > 1 ? "s" : ""} back in the order.`);
+  } });
+}
+// The Remove button to move to once these rows are gone: the next row down, or else the one above.
+function nextRemoveButton(ids) {
+  const order = groupParts(live()).flatMap(([, ps]) => ps.map(p => p.id));
+  const last = Math.max(...ids.map(id => order.indexOf(id)));
+  return order.slice(last + 1).find(id => !ids.includes(id)) || order.slice(0, last).reverse().find(id => !ids.includes(id));
+}
+function restoreParts(ids) {
+  if (!ids.length) return;
+  ids.forEach(id => setOver(id, o => { delete o.removed; }));
+  saveJob(); render();
+  if (!parts.some(p => isRemoved(p, job))) $("selAll").focus();
+  toast(`${ids.length} part${ids.length > 1 ? "s" : ""} back in the order.`);
+}
 
 function cycleEdge(id, i) {
   const p = parts.find(x => x.id === id); const r = resolve(p, ctx());
@@ -324,6 +372,8 @@ document.addEventListener("click", e => {
   if (!t) return;
   if (t.classList.contains("ecell")) cycleEdge(t.dataset.id, +t.dataset.i);
   else if (t.classList.contains("pname")) startRename(t.dataset.id);
+  else if (t.classList.contains("pRemove")) removeParts([t.dataset.id]);
+  else if (t.classList.contains("pRestore")) restoreParts([t.dataset.id]);
   else if (t.id === "dropDismiss") $("dropNotice").hidden = true;
   else if (t.dataset.show) showParts(t.dataset.show.split(","));
   else if (t.dataset.none) { setOver(t.dataset.none, o => { o.none = true; }); saveJob(); render(); }
@@ -347,8 +397,8 @@ document.addEventListener("change", e => {
   else if (t.classList.contains("sPart")) { setSpray(t.dataset.id, t.value); saveJob(); render(); }
   else if (t.classList.contains("eRule")) { if (t.value === "") delete maps.edge[t.dataset.k]; else maps.edge[t.dataset.k] = t.value; saveMaps(); render(); }
   else if (t.classList.contains("pSel")) { t.checked ? selected.add(t.dataset.id) : selected.delete(t.dataset.id); render(); }
-  else if (t.classList.contains("gSel")) { const g = t.dataset.g; parts.filter(p => (p.cab || LOOSE) === g).forEach(p => t.checked ? selected.add(p.id) : selected.delete(p.id)); render(); }
-  else if (t.id === "selAll") { parts.forEach(p => t.checked ? selected.add(p.id) : selected.delete(p.id)); render(); }
+  else if (t.classList.contains("gSel")) { const g = t.dataset.g; live().filter(p => (p.cab || LOOSE) === g).forEach(p => t.checked ? selected.add(p.id) : selected.delete(p.id)); render(); }
+  else if (t.id === "selAll") { live().forEach(p => t.checked ? selected.add(p.id) : selected.delete(p.id)); render(); }
   else if (t.id === "file") { loadFile(t.files[0]); t.value = ""; }
 });
 
@@ -373,7 +423,9 @@ $("bkSetSpray").onclick = () => {
   saveJob(); render(); toast(`Spray set on ${selected.size} part${selected.size > 1 ? "s" : ""}.`);
 };
 $("bkNone").onclick = () => { selected.forEach(id => setOver(id, o => { o.none = true; })); saveJob(); render(); };
-$("bkReset").onclick = () => { selected.forEach(id => delete job.over[id]); editingName = null; saveJob(); render(); toast("Selected parts reset to the CSV."); };
+$("bkReset").onclick = () => { selected.forEach(id => { if (!job.over[id]?.removed) delete job.over[id]; }); editingName = null; saveJob(); render(); toast("Selected parts reset to the CSV."); };
+$("bkRemove").onclick = () => removeParts([...selected]);
+$("restoreAll").onclick = () => restoreParts(parts.filter(p => isRemoved(p, job)).map(p => p.id));
 $("bkClear").onclick = () => { selected.clear(); render(); };
 
 function showParts(ids) {
@@ -414,7 +466,17 @@ window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth =
 window.addEventListener("dragover", e => e.preventDefault());
 window.addEventListener("drop", e => { e.preventDefault(); dragDepth = 0; document.body.classList.remove("dragging"); loadFile(e.dataTransfer.files[0]); });
 
-let tt; function toast(m) { const t = $("toast"); t.textContent = m; t.hidden = false; clearTimeout(tt); tt = setTimeout(() => (t.hidden = true), 3500); }
+// action: an optional { label, fn } button, e.g. Undo. The toast stays up longer when it has one.
+let tt, toastAction = null;
+function toast(m, action = null) {
+  const t = $("toast");
+  t.querySelector(".msg").textContent = m;
+  toastAction = action;
+  $("toastAct").hidden = !action;
+  if (action) $("toastAct").textContent = action.label;
+  t.hidden = false; clearTimeout(tt); tt = setTimeout(() => { t.hidden = true; toastAction = null; }, action ? 8000 : 3500);
+}
+$("toastAct").onclick = () => { const a = toastAction; toastAction = null; $("toast").hidden = true; clearTimeout(tt); a?.fn(); };
 
 loadCatalogue();
 // expose for testing

@@ -77,7 +77,7 @@
     </section>
 
     <section id="secParts">
-      <div class="step"><span class="n">5</span><h2>Parts</h2><span class="hint">Click an edge to change it, or a name to rename the part. Tick parts to change many at once. Each cabinet becomes a named section in CWorkshop.</span></div>
+      <div class="step"><span class="n">5</span><h2>Parts</h2><span class="hint">Click an edge to change it, or a name to rename the part. Tick parts to change many at once, or remove parts that shouldn't be ordered. Each cabinet becomes a named section in CWorkshop.</span></div>
       <div class="legend">
         <span><i class="sw sw-suggest"></i>Suggested</span>
         <span><i class="sw sw-rule"></i>From your edge rules</span>
@@ -88,10 +88,21 @@
         <thead><tr>
           <th class="chk"><input type="checkbox" id="selAll" aria-label="Select all parts"></th>
           <th>Part</th><th>Board</th><th class="num">Thk</th><th class="num">Length</th><th class="num">Width</th><th class="num">Qty</th>
-          <th class="edge">L1</th><th class="edge">L2</th><th class="edge">W1</th><th class="edge">W2</th><th class="spray">Spray</th><th></th>
+          <th class="edge">L1</th><th class="edge">L2</th><th class="edge">W1</th><th class="edge">W2</th><th class="spray">Spray</th><th></th><th><span class="vh">Remove</span></th>
         </tr></thead>
         <tbody id="partBody"></tbody>
       </table></div>
+      <details class="removed" id="removed" hidden>
+        <summary id="removedSum">Removed (0)</summary>
+        <div class="removed-in">
+          <p class="hint">Not exported, checked or counted. Restore a part to put it back on the order with its edits.
+            <button class="btn small" id="restoreAll" type="button">Restore all</button></p>
+          <div class="tablebox"><table>
+            <thead><tr><th>Cabinet</th><th>Part</th><th class="num">Size (L × W × T)</th><th class="num">Qty</th><th></th></tr></thead>
+            <tbody id="removedBody"></tbody>
+          </table></div>
+        </div>
+      </details>
     </section>
   </div>
 
@@ -121,6 +132,7 @@
   </div>
   <div class="bulk-group">
     <button class="btn" id="bkNone" type="button">No banding needed</button>
+    <button class="btn" id="bkRemove" type="button">Remove from order</button>
     <button class="btn" id="bkReset" type="button">Reset to CSV</button>
     <button class="btn ghost" id="bkClear" type="button">Clear selection</button>
   </div>
@@ -128,6 +140,6 @@
 
 <datalist id="catList"></datalist>
 <datalist id="brandList"></datalist>
-<div class="toast" id="toast" hidden></div>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden><span class="msg"></span><button class="btn small" id="toastAct" type="button" hidden>Undo</button></div>
 </body>
 </html>

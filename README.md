@@ -7,6 +7,7 @@ Turns a CabinetSense (SketchUp) cutlist CSV into a CWorkshop cutting-list `.xlsx
 3. **Edge tape** – each board + CabinetSense edge code maps to a tape (remembered). A code that is a tape thickness (0.4, 0.6, 1, 2; also "0.40", "1.0") is used as that tape on any board; any other number (e.g. 0.8) is left unset and blocks download until you choose. A letter is suggested from the board type. X = Scribe, exported blank (no tape), like None. A saved rule or a change on the part always wins.
 4. **Checks** – unmatched boards, Left/Right pairs that differ, 3-of-4 edges banded, visible parts with no banding, parts larger than the sheet.
 5. **Parts** – grouped by cabinet; click an edge to change it, click a part name to rename it (Enter or click away saves, Esc cancels, empty restores the CSV name), or tick parts and edit in bulk (edges, board, "no banding needed"). A rename goes into the exported description (cabinet name in front, 30 characters max); the Left/Right and hidden-part checks still use the CSV name.
+6. **Removing parts** – for parts in the CSV that shouldn't be ordered. "Remove" on a row, or "Remove from order" for the ticked parts, takes out the whole row whatever its quantity; a toast offers Undo. Removed parts go into a collapsed "Removed (n)" list under the Parts table, where "Restore" (or "Restore all") puts them back with their other edits. A removed part isn't exported, put on the spray list, checked or counted anywhere (boards, edge tape, spray, costs, sections), so a board or colour used only by removed parts isn't listed and doesn't block a download. This is separate from unticking a board under Boards, which means "not ordered from CWorkshop" for every part on that board.
 
 Download produces CWorkshop's 12-column template. Each cabinet becomes a named section (50 characters max), in the same order as the Parts table, with loose parts last under "Individual parts". Identical parts in the same section are merged; dimensions are rounded to whole mm; banded parts get edge finish `RD`.
 
@@ -17,8 +18,8 @@ A board chosen for one sprayed make-up is used for every other with the same cor
 ## How it runs
 - Static site (`index.html`, `app.js`, `core.js`, `spray.js`, `paints.js`, `styles.css`) – the CSV never leaves the browser.
 - `api/decors.js` – Vercel function that reads CWorkshop's catalogue from the search endpoint used by their own cutlist tool (no official API), cached at the edge for 24 h. The browser also keeps the last copy as a fallback.
-- Mappings and per-job edits are saved in the browser (localStorage).
-- Each part's id is a hash of its cabinet, name, material, thickness, length, width and edge codes (not quantity or row position), so edits stay with the right part when the CSV is re-exported with parts added or reordered. If a part has changed, its edits are dropped (not guessed) and listed in a notice after loading. Jobs saved before this change (keyed by row number) are not used.
+- Mappings and per-job edits are saved in the browser (localStorage). Removals are saved with the job as `removed: true` on the part's edit.
+- Each part's id is a hash of its cabinet, name, material, thickness, length, width and edge codes (not quantity or row position), so edits stay with the right part when the CSV is re-exported with parts added or reordered. If a part has changed, its edits are dropped (not guessed) and listed in a notice after loading. That includes a removal: a removed part that has changed comes back on the order, and the notice says so. Jobs saved before this change (keyed by row number) are not used.
 
 ## Deploy
 Import this repo in Vercel (no framework, no build command). Nothing to configure.

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readParts, resolve, checks, exportRows, exportItems, sprayList, isSectionRow, editPart, reconcileJob, autoMatch, matKey } from "./core.js";
+import { readParts, resolve, checks, exportRows, exportItems, sprayList, isSectionRow, editPart, reconcileJob, autoMatch, matKey, inOrder } from "./core.js";
 import { parseMakeup, surfaceFor, sprayLabel, sprayForm, sprayTotals, sprayChoices, coreKey } from "./spray.js";
 import { farrowAndBall, FB_COUNT } from "./paints.js";
 
@@ -151,4 +151,17 @@ test("spray list: every row on the order, in order, matching the cutting list", 
   assert.deepEqual(list.rows.map(r => [r.code, r.thickness, r.length, r.width, r.quantity, r.description]), rows.map(r => r.slice(0, 6)));
   assert.deepEqual(list.rows.map(r => [r.section, r.spray, !!r.form]), [["Cab.1", "Farrow & Ball Brinjal, both sides", true], ["Cab.1", "None", false], ["Cab.2", "Farrow & Ball Brinjal, side A", true]]);
   assert.ok(!JSON.stringify(list).includes("price"));
+});
+
+test("removed parts: their surfaces don't block, and they aren't costed or listed", () => {
+  // "hay" is only on the removed part and hasn't been chosen.
+  const s = setup([["C", "Door", "brinjal+mdf+brinjal"], ["C", "Panel", "hay+mdf+hay"]], { surf: { brinjal: FB } });
+  assert.equal(ids(s, /^surf:/).length, 1);
+  editPart(s.ctx.job, s.parts[1], o => { o.removed = true; });
+  assert.deepEqual(checks(s.parts, s.ctx).filter(i => i.level === "bad"), []);
+  const items = exportItems(s.parts, s.ctx);
+  assert.equal(items.length, 1);
+  assert.equal(sprayTotals(items, "satin").sum.area, 1); // 1000 × 500, both sides
+  assert.equal(sprayList(s.parts, s.ctx, "Job").rows.length, 1);
+  assert.deepEqual(sprayChoices(inOrder(s.parts, s.ctx.job), s.ctx.job).map(c => c.v).filter(v => v.includes("hay")), []);
 });
