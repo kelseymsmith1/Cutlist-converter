@@ -14,6 +14,8 @@ export const TAPES = [
 ];
 // Scribe: an edge left raw for scribing on site. Not a CWorkshop code; exports blank like None.
 export const SCRIBE = "scribe";
+// CabinetSense codes that mean scribe: X, or the word itself.
+export const isScribeCode = code => /^(X|SCR|SCRIBE)$/i.test(code || "");
 export const hasTape = v => v != null && v !== "0" && v !== SCRIBE;
 export const XLSX_HEADERS = ["Decor code", "Thickness", "Length", "Width", "Quantity", "Description", "L1", "L2", "W1", "W2", "Edge finish", "Customer note"];
 const HIDDEN_PART = /\b(back|support|suport|rail|batten|cleat|noggin|stretcher|spacer|filler support)\b/i;
@@ -135,11 +137,17 @@ const tapeForNumber = code => TAPES.find(t => t.v !== SCRIBE && parseFloat(t.v) 
 // True when a numeric edge code says the same thing as the tape shown.
 export const codeMatchesTape = (code, v) => NUMERIC.test(code || "") && v != null && v !== SCRIBE && parseFloat(code) === parseFloat(v);
 
+// 0.6 is wood veneer tape. CWorkshop only offers it on veneered boards, with a square finish.
+// Plywood is allowed because their site doesn't say either way; so is a board we can't look up.
+export const VENEER = "0.6";
+export const takesVeneer = decor => !decor || /^(veneered boards|shinnoki|plywood)$/i.test(decor.brand || "");
+export const tapesFor = decor => TAPES.filter(t => t.v !== VENEER || takesVeneer(decor));
+
 // Suggested tape for a board + CabinetSense edge code.
 // A number is the tape itself, whatever the board; an unknown number stays unset (null).
 export function suggestTape(decor, letter) {
   if (!letter) return "0";
-  if (letter === "X") return SCRIBE;
+  if (isScribeCode(letter)) return SCRIBE;
   if (NUMERIC.test(letter)) return tapeForNumber(letter);
   if (!decor) return null;
   const b = (decor.brand || "").toLowerCase();
@@ -174,7 +182,7 @@ export const isRemoved = (p, job) => !!job.over[p.id]?.removed;
 export const inOrder = (parts, job) => parts.filter(p => !isRemoved(p, job));
 
 export const JOB_KEY = "cwc-job-v2:"; // v1 keyed edits by row number and is never read
-const PART_CHECK = /^(edge|pair|partial|none|desc|size|side|face|twin):(.+)$/;
+const PART_CHECK = /^(edge|tape|pair|partial|none|desc|size|side|face|twin):(.+)$/;
 
 // Change one part's saved edits. Keeps the CSV cabinet and name with them, so a dropped
 // edit can be reported. Empty fields are removed, and so is the edit once nothing is left.
@@ -237,6 +245,13 @@ export function checks(parts, ctx) {
   for (const p of live) if (R.get(p.id).edges.some(e => e.src === "missing") && R.get(p.id).code)
     out.push({ id: "edge:" + p.id, level: "bad", kind: "edge", text: `${label(p, R)}: edge tape not set`, parts: [p.id] });
 
+  // Veneer tape on a board that isn't veneered
+  for (const p of live) {
+    const r = R.get(p.id), on = r.edges.map((e, i) => (e.v === VENEER ? EDGE_NAMES[i] : "")).filter(Boolean);
+    if (on.length && !takesVeneer(r.decor))
+      out.push({ id: "tape:" + p.id, level: "bad", kind: "tape", text: `${label(p, R)}: ${on.join(", ")} ${on.length > 1 ? "are" : "is"} set to 0.6 veneer tape, but ${r.code} isn't a veneered board`, parts: [p.id] });
+  }
+
   // 3. Left/Right pairs that don't match (by CSV name, so a rename can't switch this on or off)
   const done = new Set();
   for (const p of live) {
@@ -258,7 +273,7 @@ export function checks(parts, ctx) {
     const banded = vals.filter(hasTape);
     const emptyIdx = vals.findIndex(v => !hasTape(v));
     if (emptyIdx < 0 || vals[emptyIdx] !== "0") continue; // the fourth edge is Scribe or undecided
-    if (banded.length === 3 && new Set(banded).size === 1 && p.letters[emptyIdx] !== "X" && r.edges[emptyIdx].src === "csv")
+    if (banded.length === 3 && new Set(banded).size === 1 && !isScribeCode(p.letters[emptyIdx]) && r.edges[emptyIdx].src === "csv")
       out.push({ id: "partial:" + p.id, level: "warn", kind: "partial", text: `${label(p, R)}: ${EDGE_NAMES[emptyIdx]} has no banding, the other three do`, parts: [p.id] });
   }
 
@@ -291,7 +306,7 @@ export function checks(parts, ctx) {
   if (!ctx.job.sheen && live.some(p => ["paint", "lacquer"].includes(R.get(p.id).spray.type)))
     out.push({ id: "sheen", level: "bad", kind: "sheen", for: "spray", text: "Choose satin or matt for this job" });
   for (const p of live) {
-    const r = R.get(p.id), v = r.edges.map(e => e.v);
+    const r = R.get(p.id), v = pattern(r); // scribe and none are both bare
     if (r.spray.status === "unsupported") out.push({ id: "face:" + p.id, level: "bad", kind: "spray", text: `${label(p, R)}: CWorkshop can't spray these two sides differently (${p.mat})`, parts: [p.id] });
     // Turning a panel over mirrors its banding. That only matters if both pairs of edges differ.
     if (r.spray.flipped && v[0] !== v[1] && v[2] !== v[3])
@@ -350,6 +365,9 @@ export function exportItems(parts, ctx) {
   });
 }
 
+// One finish covers the whole row. Radius, except 0.6 veneer tape, which only comes square.
+const edgeFinish = edges => (edges.includes(parseFloat(VENEER)) ? "SQ" : edges.some(v => v !== "") ? "RD" : "");
+
 // Section heading rows, each followed by its parts.
 export function exportRows(parts, ctx) {
   const out = [];
@@ -357,7 +375,7 @@ export function exportRows(parts, ctx) {
   for (const it of exportItems(parts, ctx)) {
     if (it.section && it.group !== group) out.push(sectionRow(it.group));
     group = it.group;
-    out.push([it.code, it.t, it.l, it.w, it.qty, it.description, ...it.edges, it.edges.some(v => v !== "") ? "RD" : "", ""]);
+    out.push([it.code, it.t, it.l, it.w, it.qty, it.description, ...it.edges, edgeFinish(it.edges), ""]);
   }
   return out;
 }

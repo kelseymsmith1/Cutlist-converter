@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readParts, resolve, checks, exportRows as allRows, isSectionRow, groupParts, SECTION_MARK, LOOSE, suggestTape, hasTape, description, editPart, reconcileJob, inOrder, isRemoved, sprayList, SCRIBE, TAPES, XLSX_HEADERS } from "./core.js";
+import { readParts, resolve, checks, exportRows as allRows, isSectionRow, groupParts, SECTION_MARK, LOOSE, suggestTape, hasTape, description, editPart, reconcileJob, inOrder, isRemoved, sprayList, SCRIBE, TAPES, XLSX_HEADERS, tapesFor } from "./core.js";
 
 const DECOR = { code: "W1000-ST9", name: "Premium White", brand: "Egger", core: "MFC", length: 2800, width: 2070 };
 const HEAD = "Sub-Assembly,Description,Copies,Thickness,Width,Length(w/Grain),Material Name,Can Rotate,Model,EB Bottom,EB Top,EB Left,EB Right";
@@ -359,4 +359,41 @@ test("remove 7. a removed part whose size changed is reported as removed and now
   // an ordinary dropped edit isn't marked as removed
   const e = reload(ctx.job, [BASE[0], [...BASE[1].slice(0, 3), { l: 720 }], BASE[2]]);
   assert.deepEqual(e.dropped.map(d => [d.name, !!d.removed]), [["Door", false]]);
+});
+
+/* ---------- scribe by name, and 0.6 veneer tape ---------- */
+const VEN = { code: "VEN-OAK", name: "Oak veneer", brand: "Veneered Boards", core: "MDF", length: 2440, width: 1220 };
+function on(decor, rows, over) {
+  const s = setup(rows, { decor, over });
+  s.ctx.catByCode.set(VEN.code, VEN);
+  return s;
+}
+
+test("'Scribe' in the CSV means scribe, like X, and exports blank", () => {
+  // Bottom Kick and FF 4 as CabinetSense exported them
+  const { parts, ctx } = on(MDF, [["", "Bottom Kick", ["Scribe", "0.4", "0.4", "0.4"]], ["", "FF 4", ["0.4", "0.4", "Scribe", "Scribe"]]]);
+  assert.deepEqual(resolve(parts[0], ctx).edges.map(e => e.v), [SCRIBE, "0.4", "0.4", "0.4"]);
+  assert.deepEqual(exportRows(parts, ctx).map(r => EDGE_COLS.map(i => r[i])), [["", 0.4, 0.4, 0.4], [0.4, 0.4, "", ""]]);
+  assert.ok(!kinds(parts, ctx).includes("partial"));
+  // a saved rule still wins
+  ctx.maps.edge["MDF-MR|SCRIBE"] = "0";
+  assert.equal(resolve(parts[0], ctx).edges[0].v, "0");
+  assert.ok(!kinds(parts, ctx).includes("partial"));
+});
+
+test("0.6 is only offered on veneered boards, and blocks download anywhere else", () => {
+  assert.ok(!tapesFor(MDF).some(t => t.v === "0.6"));
+  assert.ok(!tapesFor(DECOR).some(t => t.v === "0.6"));
+  assert.ok(tapesFor(VEN).some(t => t.v === "0.6"));
+  const byHand = on(MDF, [["", "FF Support 5", ["0.4", "", "", ""]]], { p1: { edges: ["0.6", null, null, null] } });
+  assert.ok(checks(byHand.parts, byHand.ctx).some(i => i.kind === "tape" && i.level === "bad"));
+  const inCsv = on(DECOR, [["", "Door", ["0.6", "0.6", "", ""]]]);
+  assert.ok(checks(inCsv.parts, inCsv.ctx).some(i => i.kind === "tape"));
+  const fine = on(VEN, [["", "Door", ["P", "0.6", "", ""]]]);
+  assert.ok(!kinds(fine.parts, fine.ctx).includes("tape"));
+});
+
+test("0.6 exports with a square finish, everything else radius", () => {
+  const { parts, ctx } = on(VEN, [["", "A", ["0.6", "", "", ""]], ["", "B", ["0.6", "1", "", ""]], ["", "C", ["1", "", "", ""]], ["", "D", ["", "", "", ""]]]);
+  assert.deepEqual(exportRows(parts, ctx).map(r => r[FINISH]), ["SQ", "SQ", "RD", ""]);
 });

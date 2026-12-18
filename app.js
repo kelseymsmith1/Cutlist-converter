@@ -1,4 +1,4 @@
-import { readParts, matKey, autoMatch as matchBoards, suggestTape, resolve, checks, exportRows, exportItems, sprayList, description, roundedCount, hasTape, SCRIBE, codeMatchesTape, editPart, reconcileJob, inOrder, isRemoved, JOB_KEY, groupParts, isSectionRow, LOOSE, TAPES, EDGE_NAMES, XLSX_HEADERS } from "./core.js";
+import { readParts, matKey, autoMatch as matchBoards, suggestTape, resolve, checks, exportRows, exportItems, sprayList, description, roundedCount, hasTape, SCRIBE, codeMatchesTape, editPart, reconcileJob, inOrder, isRemoved, JOB_KEY, groupParts, isSectionRow, LOOSE, TAPES, VENEER, tapesFor, takesVeneer, isScribeCode, EDGE_NAMES, XLSX_HEADERS } from "./core.js";
 import { SPRAY_TYPES, SHEENS, surfacesIn, surfaceFor, sprayChoices, sprayLabel, sprayTotals, sprayedArea, coreKey } from "./spray.js";
 import { FARROW_AND_BALL } from "./paints.js";
 
@@ -165,11 +165,11 @@ function renderEdges() {
     const sugg = suggestTape(c.decor, c.letter);
     const val = rule ?? sugg ?? "";
     return `<tr><td><span class="mono">${esc(c.code)}</span> <span class="sub">${esc(c.decor?.name || "")}</span></td>
-      <td class="mono"><strong>${esc(c.letter)}</strong>${c.letter === "X" ? ' <span class="sub">scribe</span>' : ""}</td>
+      <td class="mono"><strong>${esc(c.letter)}</strong>${isScribeCode(c.letter) && c.letter !== "SCRIBE" ? ' <span class="sub">scribe</span>' : ""}</td>
       <td class="num">${c.n}</td>
       <td><select id="er${i}" class="eRule ${val === "" ? "missing" : ""}" data-k="${esc(k)}">
         ${val === "" ? '<option value="" selected>Choose tape</option>' : ""}
-        ${TAPES.map(t => `<option value="${t.v}" ${val === t.v ? "selected" : ""}>${t.label}</option>`).join("")}
+        ${TAPES.filter(t => t.v === val || tapesFor(c.decor).includes(t)).map(t => `<option value="${t.v}" ${val === t.v ? "selected" : ""}>${t.label}</option>`).join("")}
       </select> ${rule == null && sugg != null ? '<span class="pill muted">suggested</span>' : ""}</td></tr>`;
   }).join("");
 }
@@ -227,7 +227,7 @@ function renderParts() {
         ${r.edges.map((e, i) => {
           const cls = e.src === "missing" ? "missing" : e.src === "edit" ? "edit" : e.src === "suggest" ? "suggest" : e.src === "rule" ? "rule" : "";
           const v = e.v == null ? "?" : e.v === "0" ? "–" : e.v === SCRIBE ? "Scr" : e.v;
-          return `<td class="edge"><button type="button" class="ecell ${cls} ${e.v != null && !hasTape(e.v) ? "none" : ""}" data-id="${p.id}" data-i="${i}" title="${EDGE_NAMES[i]}${e.letter ? " · CabinetSense code " + esc(e.letter) : ""}${e.v === SCRIBE ? " · Scribe: no tape" : ""}">${v}${e.letter && !codeMatchesTape(e.letter, e.v) ? `<sup>${esc(e.letter)}</sup>` : ""}</button></td>`;
+          return `<td class="edge"><button type="button" class="ecell ${cls} ${e.v != null && !hasTape(e.v) ? "none" : ""}" data-id="${p.id}" data-i="${i}" title="${EDGE_NAMES[i]}${e.letter ? " · CabinetSense code " + esc(e.letter) : ""}${e.v === SCRIBE ? " · Scribe: no tape" : ""}">${v}${e.letter && !codeMatchesTape(e.letter, e.v) && !(e.v === SCRIBE && isScribeCode(e.letter)) ? `<sup>${esc(e.letter)}</sup>` : ""}</button></td>`;
         }).join("")}
         <td class="spray">${sprayCell(p, r)}</td>
         <td><div class="flags">${ov.none ? '<span class="pill ok">no banding needed</span>' : ""}${iss.map(i => `<span class="pill ${i.level}" title="${esc(i.text)}">${i.level === "bad" ? "fix" : i.level === "warn" ? "check" : "note"}</span>`).join("")}</div></td>
@@ -325,7 +325,7 @@ function restoreParts(ids) {
 
 function cycleEdge(id, i) {
   const p = parts.find(x => x.id === id); const r = resolve(p, ctx());
-  const order = TAPES.map(t => t.v);
+  const order = tapesFor(r.decor).map(t => t.v);
   const next = order[(order.indexOf(r.edges[i].v) + 1) % order.length];
   setOver(id, o => { o.edges = o.edges || [null, null, null, null]; o.edges[i] = next; });
   saveJob(); render();
@@ -407,8 +407,10 @@ $("bkSetEdges").onclick = () => {
   const which = ["bkL1", "bkL2", "bkW1", "bkW2"].map(id => $(id).checked);
   if (!which.some(Boolean)) { toast("Tick at least one edge."); return; }
   const v = $("bkTape").value;
-  selected.forEach(id => setOver(id, o => { o.edges = o.edges || [null, null, null, null]; which.forEach((w, i) => { if (w) o.edges[i] = v; }); }));
-  saveJob(); render(); toast(`Edges set on ${selected.size} part${selected.size > 1 ? "s" : ""}.`);
+  const ids = [...selected].filter(id => v !== VENEER || takesVeneer(resolve(partById(id), ctx()).decor));
+  const left = selected.size - ids.length;
+  ids.forEach(id => setOver(id, o => { o.edges = o.edges || [null, null, null, null]; which.forEach((w, i) => { if (w) o.edges[i] = v; }); }));
+  saveJob(); render(); toast(`Edges set on ${ids.length} part${ids.length === 1 ? "" : "s"}.${left ? ` ${left} left alone: 0.6 is only for veneered boards.` : ""}`);
 };
 $("bkSetBoard").onclick = () => {
   const code = codeFromInput($("bkBoard").value);
