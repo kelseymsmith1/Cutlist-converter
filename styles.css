@@ -99,6 +99,15 @@ th.edge,td.edge{text-align:center;width:58px;padding-left:3px;padding-right:3px}
 .sw-edit{border:2px solid var(--accent);background:var(--accent-soft)}
 .grain{color:var(--muted);font-size:11px;margin-left:3px}
 
+/* spray */
+.sheen{margin-left:auto;font-size:13px;display:inline-flex;gap:8px;align-items:center}
+.t-spray input[type=text]{min-width:170px}
+tr.total td{font-weight:600;background:var(--row)}
+.note{padding:8px 10px;border-top:1px solid var(--line)}
+td.spray select{max-width:170px;padding:4px 6px}
+td.spray select.edit{border:2px solid var(--accent);background:var(--accent-soft)}
+.nospray .spray{display:none}
+
 /* checks */
 .issues{display:grid;gap:4px;margin:0;padding:0;list-style:none;font-size:13px}
 .issues li{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 10px;border-radius:6px}

@@ -18,6 +18,7 @@
   <span class="spacer"></span>
   <label class="btn" for="file">Open CSV</label>
   <input type="file" id="file" accept=".csv,text/csv" hidden>
+  <button class="btn" id="sprayBtn" type="button" disabled hidden>Download spray list</button>
   <button class="btn primary" id="dlBtn" type="button" disabled>Download for CWorkshop</button>
 </div></header>
 
@@ -30,6 +31,7 @@
     </div>
     <ol class="how">
       <li><strong>Match boards</strong> to the CWorkshop catalogue. Matches are remembered.</li>
+      <li><strong>Confirm spray.</strong> Colours come from the CabinetSense palette. Leave the shop material name blank.</li>
       <li><strong>Check edges.</strong> Tape is suggested from the board and your CabinetSense edge codes. Fix any part, or many at once.</li>
       <li><strong>Download</strong> the .xlsx and upload it to your CWorkshop order.</li>
     </ol>
@@ -47,8 +49,22 @@
       </table></div>
     </section>
 
+    <section id="secSpray">
+      <div class="step"><span class="n">2</span><h2>Spray</h2><span class="hint" id="sprayHint"></span>
+        <label class="sheen" id="sheenBox">Sheen for this job <select id="sheen"></select></label></div>
+      <p class="hint" id="sprayNone">No surface colours in this CSV. To bring spray through, set the palette in CabinetSense and leave the shop material name blank.</p>
+      <div class="tablebox" id="sprayBox"><table class="t-spray">
+        <thead><tr><th>CabinetSense surface</th><th class="num">Panels</th><th>Spray as</th><th>Brand</th><th>Colour</th><th></th></tr></thead>
+        <tbody id="sprayBody"></tbody>
+      </table></div>
+      <div class="tablebox" id="sprayTotals"><table>
+        <thead><tr><th>Spray</th><th class="num">Panels</th><th class="num">Area</th><th class="num">Small panels</th><th class="num">About</th></tr></thead>
+        <tbody id="totalBody"></tbody>
+      </table><p class="hint note">Estimate from CWorkshop's prices on 17 December 2026. Small panels are under 0.1 m² and cost extra. CWorkshop sets the final price.</p></div>
+    </section>
+
     <section id="secEdge">
-      <div class="step"><span class="n">2</span><h2>Edge tape</h2><span class="hint">What each CabinetSense edge code means on each board. A tape thickness (0.4, 0.6, 1, 2) is used as it is. X = Scribe, exported blank.</span></div>
+      <div class="step"><span class="n">3</span><h2>Edge tape</h2><span class="hint">What each CabinetSense edge code means on each board. A tape thickness (0.4, 0.6, 1, 2) is used as it is. X = Scribe, exported blank.</span></div>
       <div class="tablebox"><table class="t-edge">
         <thead><tr><th>Board</th><th>Code</th><th class="num">Edges</th><th class="wide">Tape</th></tr></thead>
         <tbody id="edgeBody"></tbody>
@@ -56,23 +72,23 @@
     </section>
 
     <section id="secChecks">
-      <div class="step"><span class="n">3</span><h2>Checks</h2><span class="hint" id="checkHint"></span></div>
+      <div class="step"><span class="n">4</span><h2>Checks</h2><span class="hint" id="checkHint"></span></div>
       <ul class="issues" id="issues"></ul>
     </section>
 
     <section id="secParts">
-      <div class="step"><span class="n">4</span><h2>Parts</h2><span class="hint">Click an edge to change it, or a name to rename the part. Tick parts to change many at once. Each cabinet becomes a named section in CWorkshop.</span></div>
+      <div class="step"><span class="n">5</span><h2>Parts</h2><span class="hint">Click an edge to change it, or a name to rename the part. Tick parts to change many at once. Each cabinet becomes a named section in CWorkshop.</span></div>
       <div class="legend">
         <span><i class="sw sw-suggest"></i>Suggested</span>
         <span><i class="sw sw-rule"></i>From your edge rules</span>
         <span><i class="sw sw-edit"></i>Changed here</span>
         <span>Small text = code from CabinetSense, if different</span>
       </div>
-      <div class="tablebox"><table class="t-parts">
+      <div class="tablebox"><table class="t-parts" id="partTable">
         <thead><tr>
           <th class="chk"><input type="checkbox" id="selAll" aria-label="Select all parts"></th>
           <th>Part</th><th>Board</th><th class="num">Thk</th><th class="num">Length</th><th class="num">Width</th><th class="num">Qty</th>
-          <th class="edge">L1</th><th class="edge">L2</th><th class="edge">W1</th><th class="edge">W2</th><th></th>
+          <th class="edge">L1</th><th class="edge">L2</th><th class="edge">W1</th><th class="edge">W2</th><th class="spray">Spray</th><th></th>
         </tr></thead>
         <tbody id="partBody"></tbody>
       </table></div>
@@ -98,6 +114,11 @@
     <input type="text" id="bkBoard" list="catList" placeholder="Search code or name" aria-label="New board">
     <button class="btn" id="bkSetBoard" type="button">Change</button>
   </div>
+  <div class="bulk-group" id="bkSprayGroup">
+    <span class="bulk-label">Spray</span>
+    <select id="bkSpray" aria-label="Spray"></select>
+    <button class="btn" id="bkSetSpray" type="button">Set</button>
+  </div>
   <div class="bulk-group">
     <button class="btn" id="bkNone" type="button">No banding needed</button>
     <button class="btn" id="bkReset" type="button">Reset to CSV</button>
@@ -106,6 +127,7 @@
 </div></div>
 
 <datalist id="catList"></datalist>
+<datalist id="brandList"></datalist>
 <div class="toast" id="toast" hidden></div>
 </body>
 </html>

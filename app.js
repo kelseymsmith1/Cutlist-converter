@@ -1,4 +1,6 @@
-import { readParts, matKey, suggestMaterial, suggestTape, resolve, checks, exportRows, description, roundedCount, hasTape, SCRIBE, codeMatchesTape, editPart, reconcileJob, JOB_KEY, groupParts, isSectionRow, LOOSE, TAPES, EDGE_NAMES, XLSX_HEADERS } from "./core.js";
+import { readParts, matKey, autoMatch as matchBoards, suggestTape, resolve, checks, exportRows, exportItems, sprayList, description, roundedCount, hasTape, SCRIBE, codeMatchesTape, editPart, reconcileJob, JOB_KEY, groupParts, isSectionRow, LOOSE, TAPES, EDGE_NAMES, XLSX_HEADERS } from "./core.js";
+import { SPRAY_TYPES, SHEENS, surfacesIn, surfaceFor, sprayChoices, sprayLabel, sprayTotals, sprayedArea, coreKey } from "./spray.js";
+import { FARROW_AND_BALL } from "./paints.js";
 
 const MAPS_KEY = "cwc-maps-v2";
 const CAT_KEY = "cwc-catalogue-v1";
@@ -13,7 +15,7 @@ const store = {
 let catalogue = [], catByCode = new Map();
 let parts = [], jobName = "";
 let maps = store.get(MAPS_KEY, { mat: {}, edge: {} });
-let job = { over: {}, ignored: [] };
+let job = { over: {}, ignored: [], surf: {}, sheen: "" };
 const selected = new Set();
 let lastIssues = [];
 let editingName = null; // id of the part whose name is being edited
@@ -72,12 +74,7 @@ function loadFile(f) {
   r.readAsText(f);
 }
 function autoMatch() {
-  for (const p of parts) {
-    const k = matKey(p);
-    if (maps.mat[k]?.code || maps.mat[k]?.skip) continue;
-    const s = catalogue.length ? suggestMaterial(p.mat, catalogue) : null;
-    maps.mat[k] = { code: s ? s.code : "", auto: !!s, skip: false };
-  }
+  matchBoards(parts, maps, job, catalogue);
   saveMaps();
 }
 
@@ -93,7 +90,7 @@ function showDropped(dropped) {
 function render() {
   if (!parts.length) return;
   lastIssues = checks(parts, ctx()).filter(i => !job.ignored.includes(i.id));
-  renderMaterials(); renderEdges(); renderChecks(); renderParts(); renderSummary(); renderBulk();
+  renderMaterials(); renderSpray(); renderEdges(); renderChecks(); renderParts(); renderSummary(); renderBulk();
 }
 
 function renderMaterials() {
@@ -115,6 +112,41 @@ function renderMaterials() {
     </tr>`;
   }).join("");
   $("matHint").textContent = missing ? `${missing} to choose` : "All matched";
+}
+
+/* spray: what each surface in the palette means on this job, then the totals to approve */
+const gbp = n => "£" + Math.round(n).toLocaleString("en-GB");
+const m2 = n => n.toFixed(2) + " m²";
+function renderSpray() {
+  const surfaces = surfacesIn(parts);
+  const any = surfaces.length > 0;
+  $("sprayNone").hidden = any; $("sprayBox").hidden = !any; $("sheenBox").hidden = !any;
+  $("sprayTotals").hidden = true;
+  if (!any) { $("sprayHint").textContent = ""; return; }
+
+  let todo = 0;
+  $("sprayBody").innerHTML = surfaces.map((x, i) => {
+    const s = surfaceFor(x.key, job), k = esc(x.key), paint = s.type === "paint";
+    const gap = !s.type || (paint && !(s.brand.trim() && s.colour.trim()));
+    if (gap || !s.ok) todo++;
+    return `<tr><td>${esc(x.name)}</td><td class="num">${x.n}</td>
+      <td><select id="st${i}" class="sType ${s.type ? "" : "missing"}" data-k="${k}" aria-label="Spray for ${esc(x.name)}">
+        ${s.type ? "" : '<option value="" selected>Choose</option>'}${SPRAY_TYPES.map(t => `<option value="${t.v}" ${s.type === t.v ? "selected" : ""}>${t.label}</option>`).join("")}</select></td>
+      <td>${paint ? `<input type="text" id="sb${i}" class="sText ${s.brand.trim() ? "" : "missing"}" data-k="${k}" data-f="brand" list="brandList" value="${esc(s.brand)}" placeholder="Brand, as CWorkshop lists it" aria-label="Paint brand for ${esc(x.name)}">` : ""}</td>
+      <td>${paint ? `<input type="text" id="sc${i}" class="sText ${s.colour.trim() ? "" : "missing"}" data-k="${k}" data-f="colour" value="${esc(s.colour)}" placeholder="Colour name" aria-label="Paint colour for ${esc(x.name)}">` : ""}</td>
+      <td>${gap ? "" : s.ok ? '<span class="pill ok">confirmed</span>' : `<button class="btn small" data-confirm="${k}" type="button">Confirm</button>`}</td></tr>`;
+  }).join("");
+  $("sprayHint").textContent = todo ? `${todo} to choose or confirm` : "All confirmed";
+  $("sheen").innerHTML = `${job.sheen ? "" : '<option value="" selected>Choose</option>'}${SHEENS.map(s => `<option value="${s.v}" ${job.sheen === s.v ? "selected" : ""}>${s.label}</option>`).join("")}`;
+  $("sheen").classList.toggle("missing", !job.sheen);
+
+  const items = exportItems(parts, ctx());
+  const A = sprayTotals(items, job.sheen || "satin"), B = job.sheen ? A : sprayTotals(items, "matt");
+  if (!A.lines.length) return;
+  const cost = (a, b) => (Math.round(a) === Math.round(b) ? gbp(a) : `${gbp(a)} to ${gbp(b)}`);
+  const row = (a, b, tag) => `<tr class="${tag}"><td>${esc(a.label || "Total")}</td><td class="num">${a.panels}</td><td class="num">${m2(a.area)}</td><td class="num">${a.smallPanels ? `${a.smallPanels} (${gbp(a.small)})` : "–"}</td><td class="num">${cost(a.total, b.total)}</td></tr>`;
+  $("totalBody").innerHTML = A.lines.map((l, i) => row(l, B.lines[i], "")).join("") + row(A.sum, B.sum, "total");
+  $("sprayTotals").hidden = false;
 }
 
 function renderEdges() {
@@ -147,19 +179,33 @@ function renderChecks() {
     $("issues").innerHTML = lastIssues.map(i => `<li class="${i.level}"><span class="txt">${esc(i.text)}${i.detail ? ` <span class="sub">${esc(i.detail)}</span>` : ""}</span>
       ${i.parts?.length ? `<button class="btn small" data-show="${esc(i.parts.join(","))}" type="button">Show</button>` : ""}
       ${i.canMarkNone ? `<button class="btn small" data-none="${esc(i.parts[0])}" type="button">No banding needed</button>` : ""}
+      ${i.for === "spray" ? '<span class="sub">spray list only</span>' : ""}
       ${i.level !== "bad" ? `<button class="btn small ghost" data-ignore="${esc(i.id)}" type="button">Ignore</button>` : ""}</li>`).join("");
   }
-  const bad = lastIssues.filter(i => i.level === "bad").length, warn = lastIssues.filter(i => i.level === "warn").length;
-  $("checkHint").innerHTML = `${bad ? `${bad} to fix before download` : "Nothing blocking download"}${warn ? ` · ${warn} to check` : ""}${ignoredCount ? ` · ${ignoredCount} ignored <button class="btn small ghost" id="unignore" type="button">Show again</button>` : ""}`;
+  const bad = blocking().length, warn = lastIssues.filter(i => i.level === "warn").length;
+  const sprayBad = lastIssues.filter(i => i.for === "spray").length;
+  $("checkHint").innerHTML = `${bad ? `${bad} to fix before download` : "Nothing blocking download"}${sprayBad ? ` · ${sprayBad} to settle before the spray list` : ""}${warn ? ` · ${warn} to check` : ""}${ignoredCount ? ` · ${ignoredCount} ignored <button class="btn small ghost" id="unignore" type="button">Show again</button>` : ""}`;
 }
 
+// Problems that stop the cutting list being downloaded. The spray list also needs the rest fixed.
+const blocking = () => lastIssues.filter(i => i.level === "bad" && i.for !== "spray");
+
 function renderParts() {
+  const choices = sprayChoices(parts, job);
+  const sprayCell = (p, r) => {
+    const s = r.spray, known = choices.some(c => c.v === s.choice);
+    return `<select class="sPart ${s.status !== "ok" && !r.skip ? "missing" : ""} ${s.src === "edit" ? "edit" : ""}" data-id="${p.id}" title="${esc(sprayLabel(s))}" aria-label="Spray for ${esc(r.name)}" ${r.skip ? "disabled" : ""}>
+      ${known ? "" : `<option value="" selected>${esc(sprayLabel(s))}</option>`}${choices.map(c => `<option value="${esc(c.v)}" ${c.v === s.choice ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select>`;
+  };
+  const anySpray = surfacesIn(parts).length > 0;
+  $("partTable").classList.toggle("nospray", !anySpray);
   const issueByPart = new Map();
   for (const i of lastIssues) for (const id of i.parts || []) { const a = issueByPart.get(id) || []; a.push(i); issueByPart.set(id, a); }
   let html = "";
   for (const [g, ps] of groupParts(parts)) {
     const allSel = ps.every(p => selected.has(p.id));
-    html += `<tr class="group"><td class="chk"><input type="checkbox" class="gSel" data-g="${esc(g)}" ${allSel ? "checked" : ""} aria-label="Select ${esc(g)}"></td><td colspan="11">${esc(g)}<span class="sub">${ps.length} part${ps.length > 1 ? "s" : ""}</span></td></tr>`;
+    const m2s = ps.reduce((n, p) => { const r = resolve(p, ctx()); return n + (r.skip ? 0 : sprayedArea({ ...p, spray: r.spray })); }, 0);
+    html += `<tr class="group"><td class="chk"><input type="checkbox" class="gSel" data-g="${esc(g)}" ${allSel ? "checked" : ""} aria-label="Select ${esc(g)}"></td><td colspan="12">${esc(g)}<span class="sub">${ps.length} part${ps.length > 1 ? "s" : ""}${m2s ? ` · ${m2s.toFixed(4)} m² sprayed` : ""}</span></td></tr>`;
     for (const p of ps) {
       const r = resolve(p, ctx());
       const iss = issueByPart.get(p.id) || [];
@@ -180,6 +226,7 @@ function renderParts() {
           const v = e.v == null ? "?" : e.v === "0" ? "–" : e.v === SCRIBE ? "Scr" : e.v;
           return `<td class="edge"><button type="button" class="ecell ${cls} ${e.v != null && !hasTape(e.v) ? "none" : ""}" data-id="${p.id}" data-i="${i}" title="${EDGE_NAMES[i]}${e.letter ? " · CabinetSense code " + esc(e.letter) : ""}${e.v === SCRIBE ? " · Scribe: no tape" : ""}">${v}${e.letter && !codeMatchesTape(e.letter, e.v) ? `<sup>${esc(e.letter)}</sup>` : ""}</button></td>`;
         }).join("")}
+        <td class="spray">${sprayCell(p, r)}</td>
         <td><div class="flags">${ov.none ? '<span class="pill ok">no banding needed</span>' : ""}${iss.map(i => `<span class="pill ${i.level}" title="${esc(i.text)}">${i.level === "bad" ? "fix" : i.level === "warn" ? "check" : "note"}</span>`).join("")}</div></td>
       </tr>`;
     }
@@ -191,7 +238,7 @@ function renderParts() {
 function renderSummary() {
   const all = exportRows(parts, ctx());
   const rows = all.filter(r => !isSectionRow(r)), sections = all.length - rows.length;
-  const bad = lastIssues.filter(i => i.level === "bad").length, warn = lastIssues.filter(i => i.level === "warn").length;
+  const bad = blocking().length, warn = lastIssues.filter(i => i.level === "warn").length;
   const rounded = roundedCount(parts);
   $("summary").innerHTML = `<span class="pill ok">${parts.length} parts → ${rows.length} rows${sections ? ` in ${sections} section${sections > 1 ? "s" : ""}` : ""} for CWorkshop</span>`
     + (bad ? `<span class="pill bad">${bad} to fix</span>` : `<span class="pill ok">Ready to download</span>`)
@@ -199,15 +246,33 @@ function renderSummary() {
     + (rounded ? `<span class="pill muted">${rounded} dimension${rounded > 1 ? "s" : ""} rounded to whole mm</span>` : "");
   $("dlBtn").disabled = bad > 0 || !rows.length;
   $("dlBtn").title = bad ? "Fix the red items in Checks first" : "";
+  const allBad = lastIssues.filter(i => i.level === "bad").length;
+  $("sprayBtn").hidden = !surfacesIn(parts).length;
+  $("sprayBtn").disabled = allBad > 0 || !exportItems(parts, ctx()).some(i => i.spray.mode);
+  $("sprayBtn").title = allBad ? "Fix the red items in Checks first" : "";
 }
 
 function renderBulk() {
   $("bulk").hidden = selected.size === 0;
+  const cur = $("bkSpray").value, ch = sprayChoices(parts, job);
+  $("bkSprayGroup").hidden = !surfacesIn(parts).length;
+  $("bkSpray").innerHTML = ch.map(c => `<option value="${esc(c.v)}" ${c.v === cur ? "selected" : ""}>${esc(c.label)}</option>`).join("");
   $("bulkCount").textContent = `${selected.size} part${selected.size === 1 ? "" : "s"} selected`;
 }
 
 /* ---------- actions ---------- */
 const partById = id => parts.find(x => x.id === id);
+// Anything typed or picked for a surface counts as confirmed.
+function setSurface(key, change) {
+  const { type, brand, colour } = surfaceFor(key, job);
+  job.surf[key] = { type, brand, colour, ...change };
+  saveJob(); autoMatch(); render();
+}
+// Choosing what the CSV already says clears the edit.
+function setSpray(id, v) {
+  setOver(id, o => { delete o.spray; });
+  if (resolve(partById(id), ctx()).spray.choice !== v) setOver(id, o => { o.spray = v; });
+}
 function setOver(id, fn) { editPart(job, partById(id), fn); }
 
 function cycleEdge(id, i) {
@@ -236,6 +301,15 @@ document.addEventListener("keydown", e => {
   if (e.key === "Enter") { e.preventDefault(); endRename(t.dataset.id, t.value); }
   else if (e.key === "Escape") { e.preventDefault(); endRename(t.dataset.id, null); }
 });
+// Saving a brand redraws the table, so move on to the colour box by hand.
+document.addEventListener("keydown", e => {
+  const t = e.target;
+  if (e.key !== "Tab" || e.shiftKey || !t.classList?.contains("sText") || t.dataset.f !== "brand") return;
+  e.preventDefault();
+  const next = t.id.replace("sb", "sc");
+  t.blur(); // saves it, if it changed
+  $(next)?.focus();
+});
 document.addEventListener("focusout", e => { const t = e.target; if (t.classList?.contains("pnameInput")) endRename(t.dataset.id, t.value); });
 document.addEventListener("input", e => {
   const t = e.target; if (!t.classList?.contains("pnameInput")) return;
@@ -253,6 +327,7 @@ document.addEventListener("click", e => {
   else if (t.id === "dropDismiss") $("dropNotice").hidden = true;
   else if (t.dataset.show) showParts(t.dataset.show.split(","));
   else if (t.dataset.none) { setOver(t.dataset.none, o => { o.none = true; }); saveJob(); render(); }
+  else if (t.dataset.confirm) setSurface(t.dataset.confirm, {});
   else if (t.dataset.ignore) { job.ignored.push(t.dataset.ignore); saveJob(); render(); }
   else if (t.id === "unignore") { job.ignored = []; saveJob(); render(); }
 });
@@ -260,7 +335,16 @@ document.addEventListener("click", e => {
 document.addEventListener("change", e => {
   const t = e.target;
   if (t.classList.contains("mOrder")) { maps.mat[t.dataset.k] = { ...(maps.mat[t.dataset.k] || {}), skip: !t.checked }; saveMaps(); render(); }
-  else if (t.classList.contains("mCode")) { maps.mat[t.dataset.k] = { ...(maps.mat[t.dataset.k] || {}), code: codeFromInput(t.value), auto: false }; saveMaps(); render(); }
+  else if (t.classList.contains("mCode")) {
+    const k = t.dataset.k, code = codeFromInput(t.value), p = parts.find(x => matKey(x) === k), ck = p && coreKey(p, job);
+    maps.mat[k] = { ...(maps.mat[k] || {}), code, auto: false };
+    if (ck && code) maps.core[ck] = code; // other sprayed parts with this core and thickness follow
+    autoMatch(); render();
+  }
+  else if (t.classList.contains("sType")) setSurface(t.dataset.k, { type: t.value });
+  else if (t.classList.contains("sText")) setSurface(t.dataset.k, { [t.dataset.f]: t.value.trim() });
+  else if (t.id === "sheen") { job.sheen = t.value; saveJob(); render(); }
+  else if (t.classList.contains("sPart")) { setSpray(t.dataset.id, t.value); saveJob(); render(); }
   else if (t.classList.contains("eRule")) { if (t.value === "") delete maps.edge[t.dataset.k]; else maps.edge[t.dataset.k] = t.value; saveMaps(); render(); }
   else if (t.classList.contains("pSel")) { t.checked ? selected.add(t.dataset.id) : selected.delete(t.dataset.id); render(); }
   else if (t.classList.contains("gSel")) { const g = t.dataset.g; parts.filter(p => (p.cab || LOOSE) === g).forEach(p => t.checked ? selected.add(p.id) : selected.delete(p.id)); render(); }
@@ -283,6 +367,11 @@ $("bkSetBoard").onclick = () => {
   selected.forEach(id => setOver(id, o => { o.code = code; }));
   saveJob(); render();
 };
+$("bkSetSpray").onclick = () => {
+  const v = $("bkSpray").value;
+  selected.forEach(id => setSpray(id, v));
+  saveJob(); render(); toast(`Spray set on ${selected.size} part${selected.size > 1 ? "s" : ""}.`);
+};
 $("bkNone").onclick = () => { selected.forEach(id => setOver(id, o => { o.none = true; })); saveJob(); render(); };
 $("bkReset").onclick = () => { selected.forEach(id => delete job.over[id]); editingName = null; saveJob(); render(); toast("Selected parts reset to the CSV."); };
 $("bkClear").onclick = () => { selected.clear(); render(); };
@@ -300,10 +389,23 @@ $("dlBtn").onclick = () => {
   const ws = XLSX.utils.aoa_to_sheet([XLSX_HEADERS, ...rows]);
   ws["!cols"] = [14, 10, 9, 9, 9, 32, 6, 6, 6, 6, 11, 30].map(w => ({ wch: w }));
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Cutting list");
-  const name = (jobName.replace(/[^A-Za-z0-9 \-+.&]/g, " ").replace(/\s+/g, " ").trim() || "Cutting list") + " - CWorkshop.xlsx";
+  const name = fileBase() + " - CWorkshop.xlsx";
   XLSX.writeFile(wb, name);
   toast(`Downloaded ${name}`);
 };
+
+const fileBase = () => jobName.replace(/[^A-Za-z0-9 \-+.&]/g, " ").replace(/\s+/g, " ").trim() || "Cutting list";
+
+// The spray list goes on after the cutting list is uploaded: spray can't go in the upload file.
+$("sprayBtn").onclick = () => {
+  const name = fileBase() + " - spray list.json";
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(sprayList(parts, ctx(), jobName), null, 2)], { type: "application/json" }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast(`Downloaded ${name}`);
+};
+$("brandList").innerHTML = `<option value="${esc(FARROW_AND_BALL)}">`;
 
 /* ---------- drag & drop ---------- */
 let dragDepth = 0;

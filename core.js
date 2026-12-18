@@ -1,5 +1,6 @@
 // Pure logic: CSV parsing, material matching, edge resolution, checks, export rows.
 // No DOM access, so it can be tested in Node.
+import { parseMakeup, resolveSpray, surfaceFor, partSurfaces, surfacesIn, sprayLabel, sprayForm, coreKey } from "./spray.js";
 
 export const EDGE_NAMES = ["L1", "L2", "W1", "W2"];
 // CabinetSense banding order is Bottom, Top, Left, Right -> L1, L2, W1, W2
@@ -71,6 +72,7 @@ export function readParts(text) {
       raw,
       t: round(raw.t), l: round(raw.l), w: round(raw.w),
       mat,
+      makeup: parseMakeup(mat),
       grain: g(C.rot).toLowerCase() === "no",
       letters,
       model: g(C.model),
@@ -105,6 +107,25 @@ export function suggestMaterial(name, catalogue) {
     if (n === c || n.startsWith(c + "-")) { if (!best || c.length > norm(best.code).length) best = d; }
   }
   return best;
+}
+
+// Fill in boards that aren't matched yet, in place. A name like "blush+mdf" matches nothing in the
+// catalogue, so a sprayed part takes the board last chosen for the same core and thickness.
+// Those are worked out again each time, because changing a surface to "not sprayed" undoes them.
+export function autoMatch(parts, maps, job, catalogue) {
+  maps.core ||= {};
+  for (const p of parts) {
+    const m = maps.mat[matKey(p)], ck = coreKey(p, job);
+    if (m?.code && m.auto !== "core" && ck && !maps.core[ck]) maps.core[ck] = m.code;
+  }
+  for (const p of parts) {
+    const k = matKey(p), m = maps.mat[k];
+    if (m?.skip || (m?.code && m.auto !== "core")) continue;
+    const named = catalogue.length ? suggestMaterial(p.mat, catalogue) : null;
+    const ck = coreKey(p, job);
+    const core = ck && (maps.core[ck] || (catalogue.length && suggestMaterial(p.makeup?.core || p.mat, catalogue)?.code));
+    maps.mat[k] = named ? { code: named.code, auto: true, skip: false } : core ? { code: core, auto: "core", skip: false } : { code: "", auto: false, skip: false };
+  }
 }
 
 /* ---------- Edges ---------- */
@@ -142,12 +163,12 @@ export function resolve(p, ctx) {
     const s = suggestTape(decor, letter);
     return { v: s, src: s == null ? "missing" : "suggest", letter };
   });
-  return { code, decor, skip: !!mm.skip && !ov.code, edges, noneOk: !!ov.none, name: ov.name || p.name, renamed: !!ov.name };
+  return { code, decor, skip: !!mm.skip && !ov.code, edges, spray: resolveSpray(p, job), noneOk: !!ov.none, name: ov.name || p.name, renamed: !!ov.name };
 }
 
 /* ---------- Saved job edits ---------- */
 export const JOB_KEY = "cwc-job-v2:"; // v1 keyed edits by row number and is never read
-const PART_CHECK = /^(edge|pair|partial|none|desc|size):(.+)$/;
+const PART_CHECK = /^(edge|pair|partial|none|desc|size|side|face|twin):(.+)$/;
 
 // Change one part's saved edits. Keeps the CSV cabinet and name with them, so a dropped
 // edit can be reported. Empty fields are removed, and so is the edit once nothing is left.
@@ -159,8 +180,9 @@ export function editPart(job, p, fn) {
   if (o.edges && o.edges.every(v => v == null)) delete o.edges;
   if (!o.code) delete o.code;
   if (!o.none) delete o.none;
+  if (!o.spray) delete o.spray;
   delete o.csv;
-  if (!o.code && !o.edges && !o.none && !o.name) delete job.over[p.id];
+  if (!o.code && !o.edges && !o.none && !o.name && !o.spray) delete job.over[p.id];
   else job.over[p.id] = { ...o, csv: { cab: p.cab, name: p.name } };
 }
 
@@ -175,7 +197,7 @@ export function reconcileJob(saved, parts) {
     else dropped.push({ id, cab: o.csv?.cab || "", name: o.csv?.name || "(unknown part)" });
   }
   const ignored = (saved?.ignored || []).filter(k => { const m = PART_CHECK.exec(k); return !m || ids.has(m[2]); });
-  return { job: { over, ignored }, dropped };
+  return { job: { over, ignored, surf: saved?.surf || {}, sheen: saved?.sheen || "" }, dropped };
 }
 
 /* ---------- Description ---------- */
@@ -243,6 +265,32 @@ export function checks(parts, ctx) {
     const fits = p.grain ? p.l <= d.length && p.w <= d.width : big <= Math.max(d.length, d.width) && small <= Math.min(d.length, d.width);
     if (!fits) out.push({ id: "size:" + p.id, level: "bad", kind: "size", text: `${label(p, R)} (${p.l} × ${p.w}) is bigger than a ${d.length} × ${d.width} sheet`, parts: [p.id] });
   }
+  // 8. Spray. "for: spray" means it only holds up the spray list, not the cutting list.
+  const used = new Set(live.flatMap(p => partSurfaces(p, ctx.job)));
+  const names = new Map(surfacesIn(parts).map(s => [s.key, s.name]));
+  for (const k of used) {
+    const s = surfaceFor(k, ctx.job), n = names.get(k) || k;
+    if (!s.type) out.push({ id: "surf:" + k, level: "bad", kind: "surface", text: `"${n}": choose how it's sprayed, or "Not sprayed"` });
+    else if (s.type === "paint" && !(s.brand.trim() && s.colour.trim())) out.push({ id: "surf:" + k, level: "bad", kind: "surface", text: `"${n}": paint needs a brand and a colour` });
+    else if (!s.ok) out.push({ id: "surf:" + k, level: "bad", kind: "surface", for: "spray", text: `"${n}": confirm it's ${s.type === "paint" ? `${s.brand} ${s.colour}` : s.type === "primer" ? "white primer" : "clear lacquer"}` });
+  }
+  if (!ctx.job.sheen && live.some(p => ["paint", "lacquer"].includes(R.get(p.id).spray.type)))
+    out.push({ id: "sheen", level: "bad", kind: "sheen", for: "spray", text: "Choose satin or matt for this job" });
+  for (const p of live) {
+    const r = R.get(p.id), v = r.edges.map(e => e.v);
+    if (r.spray.status === "unsupported") out.push({ id: "face:" + p.id, level: "bad", kind: "spray", text: `${label(p, R)}: CWorkshop can't spray these two sides differently (${p.mat})`, parts: [p.id] });
+    // Turning a panel over mirrors its banding. That only matters if both pairs of edges differ.
+    if (r.spray.flipped && v[0] !== v[1] && v[2] !== v[3])
+      out.push({ id: "side:" + p.id, level: "warn", kind: "side", text: `${label(p, R)}: the sprayed face is side B in CabinetSense but side A at CWorkshop. Check the banding isn't mirrored`, parts: [p.id] });
+  }
+  // Spray is entered by finding the row again on the order, so lookalike rows can't differ in spray.
+  const twins = new Map();
+  for (const it of exportItems(parts, ctx)) {
+    const k = [it.section, it.description, it.l, it.w, it.t, it.qty].join("|");
+    const a = twins.get(k);
+    if (!a) twins.set(k, it);
+    else if (a.spray.key !== it.spray.key) out.push({ id: "twin:" + it.ids[0], level: "bad", kind: "twin", text: `${it.description}: two rows look the same to CWorkshop but have different spray. Rename one`, parts: [a.ids[0], it.ids[0]] });
+  }
   return out;
 }
 const label = (p, R) => (p.cab ? p.cab + " " : "") + R.get(p.id).name;
@@ -269,29 +317,47 @@ export const isSectionRow = row => row[10] === SECTION_MARK;
 const sectionRow = name => [name.replace(/\s+/g, " ").trim().slice(0, SECTION_MAX).trim(), "", "", "", "", "", "", "", "", "", SECTION_MARK, ""];
 
 /* ---------- Export ---------- */
-// Section heading rows, each followed by its parts. Identical parts merge within a section only.
-export function exportRows(parts, ctx) {
+// The rows being ordered. Identical parts merge within a section only, and never if their spray differs.
+export function exportItems(parts, ctx) {
   const groups = groupParts(parts);
   const useSections = groups.some(([g]) => g !== LOOSE); // a file of loose parts needs no headings
+  return groups.flatMap(([g, ps]) => {
+    const m = new Map(), section = useSections ? sectionRow(g)[0] : "";
+    for (const p of ps) {
+      const r = resolve(p, ctx);
+      if (r.skip) continue;
+      const edges = r.edges.map(x => (hasTape(x.v) ? parseFloat(x.v) : ""));
+      const it = { group: g, section, code: r.code, t: p.t, l: p.l, w: p.w, qty: p.qty, description: description(p, r.name).text, edges, spray: r.spray, ids: [p.id] };
+      const k = [it.code, it.t, it.l, it.w, it.description, ...edges, it.spray.key].join("|");
+      const same = m.get(k);
+      if (same) { same.qty += p.qty; same.ids.push(p.id); } else m.set(k, it);
+    }
+    return [...m.values()];
+  });
+}
+
+// Section heading rows, each followed by its parts.
+export function exportRows(parts, ctx) {
   const out = [];
-  for (const [g, ps] of groups) {
-    const rows = partRows(ps, ctx);
-    if (!rows.length) continue; // nothing ordered from this cabinet
-    if (useSections) out.push(sectionRow(g));
-    out.push(...rows);
+  let group = null;
+  for (const it of exportItems(parts, ctx)) {
+    if (it.section && it.group !== group) out.push(sectionRow(it.group));
+    group = it.group;
+    out.push([it.code, it.t, it.l, it.w, it.qty, it.description, ...it.edges, it.edges.some(v => v !== "") ? "RD" : "", ""]);
   }
   return out;
 }
 
-function partRows(parts, ctx) {
-  const m = new Map();
-  for (const p of parts) {
-    const r = resolve(p, ctx);
-    if (r.skip) continue;
-    const e = r.edges.map(x => (hasTape(x.v) ? parseFloat(x.v) : ""));
-    const row = [r.code, p.t, p.l, p.w, p.qty, description(p, r.name).text, ...e, e.some(v => v !== "") ? "RD" : "", ""];
-    const k = [...row.slice(0, 4), ...row.slice(5)].join("|");
-    if (m.has(k)) m.get(k)[4] += row[4]; else m.set(k, row);
-  }
-  return [...m.values()];
+/* ---------- Spray list ---------- */
+// Every row on the order, sprayed or not, so the whole order can be checked when it's read back.
+// `form` is exactly what gets sent for that row; null means no spray.
+export function sprayList(parts, ctx, jobName, now = new Date()) {
+  const sheen = ctx.job.sheen || "";
+  return {
+    format: "cutlist-converter-spray", version: 1, job: jobName, createdAt: now.toISOString(), sheen,
+    rows: exportItems(parts, ctx).map(it => ({
+      section: it.section, description: it.description, length: it.l, width: it.w, thickness: it.t, quantity: it.qty,
+      code: it.code, edges: it.edges, spray: sprayLabel(it.spray), form: sprayForm(it.spray, sheen),
+    })),
+  };
 }
