@@ -143,9 +143,29 @@ export const VENEER = "0.6";
 export const takesVeneer = decor => !decor || /^(veneered boards|shinnoki|plywood)$/i.test(decor.brand || "");
 export const tapesFor = decor => TAPES.filter(t => t.v !== VENEER || takesVeneer(decor));
 
+// What CWorkshop says about a board at one thickness (from api/board.js): { t, tapes, spray, out }.
+// ctx.boards: code -> list of thicknesses, or null if the lookup failed. Not there = not looked up yet.
+// Returns null when we don't know, and undefined when the board doesn't come in that thickness.
+export function boardAt(ctx, code, t) {
+  const list = ctx.boards?.get(code);
+  return list ? list.find(b => b.t === t) : null;
+}
+// The tapes to offer on a board: CWorkshop's own list when we have it, otherwise the rule above.
+export function tapesOn(ctx, code, decor, t) {
+  const b = boardAt(ctx, code, t);
+  return b ? TAPES.filter(x => !hasTape(x.v) || b.tapes.includes(x.v)) : tapesFor(decor);
+}
+
 // Suggested tape for a board + CabinetSense edge code.
 // A number is the tape itself, whatever the board; an unknown number stays unset (null).
-export function suggestTape(decor, letter) {
+// A letter is guessed from the kind of board. If CWorkshop doesn't do that tape on this board but
+// does another, it's the thinnest they do. If they do none, the guess stays so Checks can flag it.
+export function suggestTape(decor, letter, board = null) {
+  const s = guessTape(decor, letter);
+  if (!board || !hasTape(s) || NUMERIC.test(letter) || board.tapes.includes(s)) return s;
+  return TAPES.find(t => board.tapes.includes(t.v))?.v ?? s;
+}
+function guessTape(decor, letter) {
   if (!letter) return "0";
   if (isScribeCode(letter)) return SCRIBE;
   if (NUMERIC.test(letter)) return tapeForNumber(letter);
@@ -168,7 +188,7 @@ export function resolve(p, ctx) {
     if (!letter) return { v: "0", src: "csv", letter };
     const rule = maps.edge[code + "|" + letter];
     if (rule != null) return { v: rule, src: "rule", letter };
-    const s = suggestTape(decor, letter);
+    const s = suggestTape(decor, letter, boardAt(ctx, code, p.t));
     return { v: s, src: s == null ? "missing" : "suggest", letter };
   });
   return { code, decor, skip: !!mm.skip && !ov.code, edges, spray: resolveSpray(p, job), noneOk: !!ov.none, name: ov.name || p.name, renamed: !!ov.name };
@@ -245,11 +265,41 @@ export function checks(parts, ctx) {
   for (const p of live) if (R.get(p.id).edges.some(e => e.src === "missing") && R.get(p.id).code)
     out.push({ id: "edge:" + p.id, level: "bad", kind: "edge", text: `${label(p, R)}: edge tape not set`, parts: [p.id] });
 
-  // Veneer tape on a board that isn't veneered
-  for (const p of live) {
-    const r = R.get(p.id), on = r.edges.map((e, i) => (e.v === VENEER ? EDGE_NAMES[i] : "")).filter(Boolean);
-    if (on.length && !takesVeneer(r.decor))
-      out.push({ id: "tape:" + p.id, level: "bad", kind: "tape", text: `${label(p, R)}: ${on.join(", ")} ${on.length > 1 ? "are" : "is"} set to 0.6 veneer tape, but ${r.code} isn't a veneered board`, parts: [p.id] });
+  // What CWorkshop can do with each board. One line per board and thickness, not per part.
+  const group = (list, key) => { const m = new Map(); for (const p of list) for (const k of key(p)) m.set(k, [...(m.get(k) || []), p]); return m; };
+  const count = ps => { const n = ps.reduce((a, p) => a + p.qty, 0); return `${n} part${n === 1 ? "" : "s"}`; };
+  const onBoard = live.filter(p => R.get(p.id).code);
+  for (const [k, ps] of group(onBoard, p => [R.get(p.id).code + "|" + p.t])) {
+    const { code } = R.get(ps[0].id), t = ps[0].t, b = boardAt(ctx, code, t), ids = ps.map(p => p.id);
+    if (b === undefined) out.push({ id: "thick:" + k, level: "bad", kind: "thickness", text: `${code} doesn't come in ${t} mm`, detail: `${count(ps)}. CWorkshop has ${ctx.boards.get(code).map(x => x.t).join(", ")} mm`, parts: ids });
+    if (!b) continue;
+    if (b.out) out.push({ id: "stock:" + k, level: "warn", kind: "stock", text: `${code} ${t} mm is out of stock at CWorkshop`, detail: count(ps), parts: ids });
+    const sprayed = ps.filter(p => R.get(p.id).spray.mode);
+    if (sprayed.length && !b.spray) out.push({ id: "nospray:" + k, level: "bad", kind: "nospray", for: "spray", text: `CWorkshop can't spray ${code} ${t} mm`, detail: count(sprayed), parts: sprayed.map(p => p.id) });
+  }
+  for (const code of new Set(onBoard.map(p => R.get(p.id).code)))
+    if (ctx.boards?.get(code) === null) out.push({ id: "live:" + code, level: "warn", kind: "live", text: `Couldn't check ${code} with CWorkshop, so its tapes and thickness haven't been checked` });
+  // Tape the board can't take. CWorkshop shows these as ERR on the order.
+  const badTapes = p => { const r = R.get(p.id), ok = tapesOn(ctx, r.code, r.decor, p.t).map(t => t.v); return [...new Set(r.edges.map(e => e.v).filter(v => hasTape(v) && !ok.includes(v)))]; };
+  for (const [k, ps] of group(onBoard, p => badTapes(p).map(v => [R.get(p.id).code, p.t, v].join("|")))) {
+    const [code, t, v] = k.split("|"), b = boardAt(ctx, code, +t), can = b && TAPES.filter(x => b.tapes.includes(x.v)).map(x => x.v);
+    const text = !b ? `${code} isn't a veneered board, so it can't take 0.6 tape` : can.length ? `${code} ${t} mm can't take ${v} tape, only ${can.join(" or ")}` : `${code} ${t} mm can't take edge tape`;
+    // The button swaps the tape: to the only one that works, or to none if the board takes none.
+    const to = !b ? null : can.length === 1 ? can[0] : can.length ? null : "0";
+    out.push({ id: "tape:" + k, level: "bad", kind: "tape", text, detail: count(ps) + ": " + names3(ps.map(p => label(p, R))), parts: ps.map(p => p.id), fix: to && { from: v, to } });
+  }
+
+  // Odd one out: same name in the same cabinet, different size (by CSV name, so a rename can't hide it)
+  for (const ps of group(live.filter(p => p.cab), p => [p.cab + "|" + p.name]).values()) {
+    const sizes = [...group(ps, p => [`${p.l} × ${p.w} × ${p.t}`])].map(([size, q]) => ({ size, q, n: q.reduce((a, p) => a + p.qty, 0) })).sort((a, b) => b.n - a.n);
+    if (sizes.length < 2) continue;
+    const sameT = new Set(ps.map(p => p.t)).size === 1, show = s => (sameT ? s.size.split(" × ").slice(0, 2).join(" × ") : s.size), is = n => `${n} ${n === 1 ? "is" : "are"}`;
+    const usual = sizes[0].n > sizes[1].n ? sizes[0] : null, odd = usual ? sizes.slice(1) : sizes;
+    out.push({
+      id: "odd:" + [ps[0].cab, ps[0].name, ...sizes.map(s => s.n + "x" + s.size).sort()].join("|"), level: "warn", kind: "odd",
+      text: `${ps[0].cab} ${ps[0].name}: ${odd.map(s => `${is(s.n)} ${show(s)}`).join(", ")}${usual ? `, the other ${usual.n} are ${show(usual)}` : ""}`,
+      parts: odd.flatMap(s => s.q.map(p => p.id)),
+    });
   }
 
   // 3. Left/Right pairs that don't match (by CSV name, so a rename can't switch this on or off)
@@ -277,9 +327,9 @@ export function checks(parts, ctx) {
       out.push({ id: "partial:" + p.id, level: "warn", kind: "partial", text: `${label(p, R)}: ${EDGE_NAMES[emptyIdx]} has no banding, the other three do`, parts: [p.id] });
   }
 
-  // 5. No banding at all on a part that doesn't look hidden (by CSV name)
+  // 5. No banding at all on a part that doesn't look hidden (by CSV name), if the board can be edged
   for (const p of live) {
-    const r = R.get(p.id); if (r.noneOk) continue;
+    const r = R.get(p.id); if (r.noneOk || boardAt(ctx, r.code, p.t)?.tapes.length === 0) continue;
     if (r.edges.every(e => e.v === "0") && !HIDDEN_PART.test(p.name) && !r.edges.some(e => e.v === SCRIBE))
       out.push({ id: "none:" + p.id, level: "warn", kind: "none", text: `${label(p, R)} has no banding`, parts: [p.id], canMarkNone: true });
   }
@@ -322,6 +372,7 @@ export function checks(parts, ctx) {
   }
   return out;
 }
+const names3 = a => { const u = [...new Set(a)]; return u.slice(0, 3).join(", ") + (u.length > 3 ? ` and ${u.length - 3} more` : ""); };
 const label = (p, R) => (p.cab ? p.cab + " " : "") + R.get(p.id).name;
 const sameSize = (a, b) => a.t === b.t && ((a.l === b.l && a.w === b.w) || (a.l === b.w && a.w === b.l));
 // Scribe and None both mean "no tape" when comparing a Left/Right pair.

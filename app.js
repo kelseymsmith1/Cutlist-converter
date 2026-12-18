@@ -1,4 +1,4 @@
-import { readParts, matKey, autoMatch as matchBoards, suggestTape, resolve, checks, exportRows, exportItems, sprayList, description, roundedCount, hasTape, SCRIBE, codeMatchesTape, editPart, reconcileJob, inOrder, isRemoved, JOB_KEY, groupParts, isSectionRow, LOOSE, TAPES, VENEER, tapesFor, takesVeneer, isScribeCode, EDGE_NAMES, XLSX_HEADERS } from "./core.js";
+import { readParts, matKey, autoMatch as matchBoards, suggestTape, resolve, checks, exportRows, exportItems, sprayList, description, roundedCount, hasTape, SCRIBE, codeMatchesTape, editPart, reconcileJob, inOrder, isRemoved, JOB_KEY, groupParts, isSectionRow, LOOSE, TAPES, tapesOn, boardAt, isScribeCode, EDGE_NAMES, XLSX_HEADERS } from "./core.js";
 import { SPRAY_TYPES, SHEENS, surfacesIn, surfaceFor, sprayChoices, sprayLabel, sprayTotals, sprayedArea, coreKey } from "./spray.js";
 import { FARROW_AND_BALL } from "./paints.js";
 
@@ -20,7 +20,9 @@ const selected = new Set();
 let lastIssues = [];
 let editingName = null; // id of the part whose name is being edited
 
-const ctx = () => ({ maps, job, catByCode });
+const boards = new Map(); // code -> what CWorkshop can do with it, null if the lookup failed
+const checking = new Set(); // codes being looked up
+const ctx = () => ({ maps, job, catByCode, boards });
 const live = () => inOrder(parts, job); // the parts still on the order
 const saveMaps = () => store.set(MAPS_KEY, maps);
 const saveJob = () => jobName && store.set(JOB_KEY + jobName, job);
@@ -38,7 +40,7 @@ async function loadCatalogue() {
   const cached = store.get(CAT_KEY, null);
   if (cached?.decors?.length) setCatalogue(cached.decors, cached.fetchedAt, false);
   try {
-    const r = await fetch("/api/decors");
+    const r = await fetch("/api/decors?v=2");
     if (!r.ok) throw new Error(r.status);
     const data = await r.json();
     if (!data.decors?.length) throw new Error("empty");
@@ -48,6 +50,26 @@ async function loadCatalogue() {
     if (cached?.decors?.length) setCatalogue(cached.decors, cached.fetchedAt, true);
     else $("catStatus").textContent = "Couldn't load the CWorkshop catalogue. You can still type board codes by hand.";
   }
+}
+
+/* ---------- board options ---------- */
+// Look up the boards in use. Each is asked for once; a failed one is tried again with "Try again".
+const boardsInUse = () => [...new Set(live().map(p => resolve(p, ctx())).filter(r => !r.skip && r.decor?.id).map(r => r.code))];
+function checkBoards() {
+  for (const code of boardsInUse()) {
+    if (boards.has(code) || checking.has(code)) continue;
+    checking.add(code);
+    const d = catByCode.get(code);
+    fetch(`/api/board?${new URLSearchParams({ code: d.code, id: d.id })}`, { signal: AbortSignal.timeout(20000) })
+      .then(r => (r.ok ? r.json() : Promise.reject(r.status)))
+      .then(x => boards.set(code, x.thicknesses?.length ? x.thicknesses : null))
+      .catch(() => boards.set(code, null))
+      .finally(() => { checking.delete(code); if (!checking.size) renderWhenIdle(); });
+  }
+}
+// Redrawing would throw away a half-typed name or code, so wait until the box is left.
+function renderWhenIdle() {
+  if (document.activeElement?.matches?.("#work input[type=text]")) setTimeout(renderWhenIdle, 400); else render();
 }
 
 /* ---------- loading a CSV ---------- */
@@ -92,6 +114,7 @@ function showDropped(dropped) {
 /* ---------- rendering ---------- */
 function render() {
   if (!parts.length) return;
+  checkBoards();
   lastIssues = checks(parts, ctx()).filter(i => !job.ignored.includes(i.id));
   renderMaterials(); renderSpray(); renderEdges(); renderChecks(); renderParts(); renderSummary(); renderBulk();
 }
@@ -156,20 +179,21 @@ function renderEdges() {
   const combos = new Map();
   for (const p of live()) {
     const r = resolve(p, ctx()); if (r.skip || !r.code) continue;
-    p.letters.forEach(l => { if (!l) return; const k = r.code + "|" + l; const c = combos.get(k) || { code: r.code, letter: l, n: 0, decor: r.decor }; c.n += p.qty; combos.set(k, c); });
+    p.letters.forEach(l => { if (!l) return; const k = r.code + "|" + l; const c = combos.get(k) || { code: r.code, letter: l, n: 0, decor: r.decor, ts: new Set() }; c.n += p.qty; c.ts.add(p.t); combos.set(k, c); });
   }
   if (!combos.size) { $("edgeBody").innerHTML = `<tr><td colspan="4" class="hint">Edges appear here once boards are matched.</td></tr>`; return; }
   $("edgeBody").innerHTML = [...combos.values()].sort((a, b) => a.code.localeCompare(b.code) || a.letter.localeCompare(b.letter)).map((c, i) => {
     const k = c.code + "|" + c.letter;
     const rule = maps.edge[k];
-    const sugg = suggestTape(c.decor, c.letter);
+    const ts = [...c.ts], offer = TAPES.filter(t => ts.some(x => tapesOn(ctx(), c.code, c.decor, x).includes(t)));
+    const sugg = suggestTape(c.decor, c.letter, ts.map(x => boardAt(ctx(), c.code, x)).find(b => b?.tapes.length));
     const val = rule ?? sugg ?? "";
     return `<tr><td><span class="mono">${esc(c.code)}</span> <span class="sub">${esc(c.decor?.name || "")}</span></td>
       <td class="mono"><strong>${esc(c.letter)}</strong>${isScribeCode(c.letter) && c.letter !== "SCRIBE" ? ' <span class="sub">scribe</span>' : ""}</td>
       <td class="num">${c.n}</td>
       <td><select id="er${i}" class="eRule ${val === "" ? "missing" : ""}" data-k="${esc(k)}">
         ${val === "" ? '<option value="" selected>Choose tape</option>' : ""}
-        ${TAPES.filter(t => t.v === val || tapesFor(c.decor).includes(t)).map(t => `<option value="${t.v}" ${val === t.v ? "selected" : ""}>${t.label}</option>`).join("")}
+        ${TAPES.filter(t => t.v === val || offer.includes(t)).map(t => `<option value="${t.v}" ${val === t.v ? "selected" : ""}>${t.label}</option>`).join("")}
       </select> ${rule == null && sugg != null ? '<span class="pill muted">suggested</span>' : ""}</td></tr>`;
   }).join("");
 }
@@ -182,12 +206,14 @@ function renderChecks() {
     $("issues").innerHTML = lastIssues.map(i => `<li class="${i.level}"><span class="txt">${esc(i.text)}${i.detail ? ` <span class="sub">${esc(i.detail)}</span>` : ""}</span>
       ${i.parts?.length ? `<button class="btn small" data-show="${esc(i.parts.join(","))}" type="button">Show</button>` : ""}
       ${i.canMarkNone ? `<button class="btn small" data-none="${esc(i.parts[0])}" type="button">No banding needed</button>` : ""}
+      ${i.fix ? `<button class="btn small" data-fix="${esc(i.id)}" type="button">${i.fix.to === "0" ? "Remove the tape" : `Use ${esc(i.fix.to)}`}</button>` : ""}
+      ${i.kind === "live" ? `<button class="btn small" data-retry type="button">Try again</button>` : ""}
       ${i.for === "spray" ? '<span class="sub">spray list only</span>' : ""}
       ${i.level !== "bad" ? `<button class="btn small ghost" data-ignore="${esc(i.id)}" type="button">Ignore</button>` : ""}</li>`).join("");
   }
   const bad = blocking().length, warn = lastIssues.filter(i => i.level === "warn").length;
   const sprayBad = lastIssues.filter(i => i.for === "spray").length;
-  $("checkHint").innerHTML = `${bad ? `${bad} to fix before download` : "Nothing blocking download"}${sprayBad ? ` · ${sprayBad} to settle before the spray list` : ""}${warn ? ` · ${warn} to check` : ""}${ignoredCount ? ` · ${ignoredCount} ignored <button class="btn small ghost" id="unignore" type="button">Show again</button>` : ""}`;
+  $("checkHint").innerHTML = `${checking.size ? "Checking boards with CWorkshop…" : bad ? `${bad} to fix before download` : "Nothing blocking download"}${sprayBad ? ` · ${sprayBad} to settle before the spray list` : ""}${warn ? ` · ${warn} to check` : ""}${ignoredCount ? ` · ${ignoredCount} ignored <button class="btn small ghost" id="unignore" type="button">Show again</button>` : ""}`;
 }
 
 // Problems that stop the cutting list being downloaded. The spray list also needs the rest fixed.
@@ -259,15 +285,15 @@ function renderSummary() {
   const inUse = live(), gone = parts.length - inUse.length;
   const rounded = roundedCount(inUse);
   $("summary").innerHTML = `<span class="pill ok">${inUse.length} part${inUse.length === 1 ? "" : "s"} → ${rows.length} rows${sections ? ` in ${sections} section${sections > 1 ? "s" : ""}` : ""} for CWorkshop</span>`
-    + (bad ? `<span class="pill bad">${bad} to fix</span>` : `<span class="pill ok">Ready to download</span>`)
+    + (checking.size ? `<span class="pill muted">Checking boards with CWorkshop…</span>` : bad ? `<span class="pill bad">${bad} to fix</span>` : `<span class="pill ok">Ready to download</span>`)
     + (warn ? `<span class="pill warn">${warn} to check</span>` : "")
     + (gone ? `<span class="pill muted">${gone} removed</span>` : "")
     + (rounded ? `<span class="pill muted">${rounded} dimension${rounded > 1 ? "s" : ""} rounded to whole mm</span>` : "");
-  $("dlBtn").disabled = bad > 0 || !rows.length;
+  $("dlBtn").disabled = bad > 0 || !rows.length || checking.size > 0;
   $("dlBtn").title = bad ? "Fix the red items in Checks first" : "";
   const allBad = lastIssues.filter(i => i.level === "bad").length;
   $("sprayBtn").hidden = !surfacesIn(inUse).length;
-  $("sprayBtn").disabled = allBad > 0 || !exportItems(parts, ctx()).some(i => i.spray.mode);
+  $("sprayBtn").disabled = allBad > 0 || checking.size > 0 || !exportItems(parts, ctx()).some(i => i.spray.mode);
   $("sprayBtn").title = allBad ? "Fix the red items in Checks first" : "";
 }
 
@@ -325,10 +351,26 @@ function restoreParts(ids) {
 
 function cycleEdge(id, i) {
   const p = parts.find(x => x.id === id); const r = resolve(p, ctx());
-  const order = tapesFor(r.decor).map(t => t.v);
+  const order = tapesOn(ctx(), r.code, r.decor, p.t).map(t => t.v);
   const next = order[(order.indexOf(r.edges[i].v) + 1) % order.length];
   setOver(id, o => { o.edges = o.edges || [null, null, null, null]; o.edges[i] = next; });
   saveJob(); render();
+}
+
+// Swap a tape the board can't take, on every part in that check.
+function fixTape(issue) {
+  if (!issue) return;
+  const { from, to } = issue.fix, before = issue.parts.map(id => [id, job.over[id]]);
+  for (const id of issue.parts) {
+    const now = resolve(partById(id), ctx()).edges;
+    setOver(id, o => { o.edges = [...(o.edges || [null, null, null, null])]; now.forEach((e, i) => { if (e.v === from) o.edges[i] = to; }); });
+  }
+  const n = issue.parts.length;
+  saveJob(); render();
+  toast(to === "0" ? `Tape removed from ${n} part${n > 1 ? "s" : ""}.` : `${to} tape set on ${n} part${n > 1 ? "s" : ""}.`, { label: "Undo", fn: () => {
+    for (const [id, o] of before) { if (o) job.over[id] = o; else delete job.over[id]; }
+    saveJob(); render();
+  } });
 }
 
 /* part names: Enter or leaving the box saves, Esc cancels, an empty box restores the CSV name */
@@ -378,6 +420,8 @@ document.addEventListener("click", e => {
   else if (t.dataset.show) showParts(t.dataset.show.split(","));
   else if (t.dataset.none) { setOver(t.dataset.none, o => { o.none = true; }); saveJob(); render(); }
   else if (t.dataset.confirm) setSurface(t.dataset.confirm, {});
+  else if (t.dataset.fix) fixTape(lastIssues.find(i => i.id === t.dataset.fix));
+  else if ("retry" in t.dataset) { for (const [k, v] of boards) if (!v) boards.delete(k); render(); }
   else if (t.dataset.ignore) { job.ignored.push(t.dataset.ignore); saveJob(); render(); }
   else if (t.id === "unignore") { job.ignored = []; saveJob(); render(); }
 });
@@ -407,10 +451,10 @@ $("bkSetEdges").onclick = () => {
   const which = ["bkL1", "bkL2", "bkW1", "bkW2"].map(id => $(id).checked);
   if (!which.some(Boolean)) { toast("Tick at least one edge."); return; }
   const v = $("bkTape").value;
-  const ids = [...selected].filter(id => v !== VENEER || takesVeneer(resolve(partById(id), ctx()).decor));
+  const ids = [...selected].filter(id => { const p = partById(id), r = resolve(p, ctx()); return tapesOn(ctx(), r.code, r.decor, p.t).some(t => t.v === v); });
   const left = selected.size - ids.length;
   ids.forEach(id => setOver(id, o => { o.edges = o.edges || [null, null, null, null]; which.forEach((w, i) => { if (w) o.edges[i] = v; }); }));
-  saveJob(); render(); toast(`Edges set on ${ids.length} part${ids.length === 1 ? "" : "s"}.${left ? ` ${left} left alone: 0.6 is only for veneered boards.` : ""}`);
+  saveJob(); render(); toast(`Edges set on ${ids.length} part${ids.length === 1 ? "" : "s"}.${left ? ` ${left} left alone: ${left > 1 ? "their boards don't" : "its board doesn't"} take ${v} tape.` : ""}`);
 };
 $("bkSetBoard").onclick = () => {
   const code = codeFromInput($("bkBoard").value);

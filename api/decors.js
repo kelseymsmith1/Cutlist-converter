@@ -28,6 +28,7 @@ export default async function handler(req, res) {
         if (!item || !item.decors?.length) break;
         for (const d of item.decors) {
           decors.push({
+            id: d.id,
             code: d.code,
             name: d.name,
             brand: cat.name,
