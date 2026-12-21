@@ -11,12 +11,12 @@ CabinetSense (SketchUp) exports a CSV. The converter (CLC, cutlistconverter.verc
 **Where things stand**
 
 - The converter is live with everything built so far: spray, removing parts, live board checks, odd-size warning. 53 tests pass.
-- Order 222569 (Kendalmere) has all its spray on (18 December). It was the first full real job done this way. Not ordered yet.
+- Order 222569 (Kendalmere) is sprayed and finalised. Don't change it. Test on a new order instead. It was the first full real job done this way.
 - Claude set the spray by running requests in Kelsey's signed-in Chrome. Next is doing that from a Submit button.
 
 **Next, in order**
 
-1. **Kelsey:** finish order 222569 (see "Order 222569" below).
+1. **Kelsey:** make a new CWorkshop test order and note its number here.
 2. **Kelsey to confirm, then Claude:** build Submit for spray (see "Submit"). Kelsey paused here, and hadn't yet said to start.
 3. Submit for the cutting list too.
 4. The rest of the backlog below.
@@ -31,14 +31,9 @@ CabinetSense (SketchUp) exports a CSV. The converter (CLC, cutlistconverter.verc
 
 Sprayed and read back on 18 December 2026: 82 rows matched, 47 sprayed (40 side A only, 7 both sides), Farrow & Ball Brinjal, satin. No edge errors.
 
-**Left to do (Kelsey), as of 18 December. Not confirmed since.**
+**Finalised by Kelsey (21 December 2026). Never change this order again.**
 
-- Click **Update basket**. Until then the order shows the old £1,370.20 before VAT, without spray.
-- Open Spray on one both-sides row and one side A row to check them.
-- Ask CWorkshop if they paint the bare edges on the 6 mm stiles and rails, which can't be taped.
-- Tell Claude the real spray cost, to check the converter's prices. Its estimate was about £1,840.
-
-**Uploading the list again with "overwrite" wipes the spray.**
+**Testing:** use the Kendalmere export on a **new test order**, not 222569. Test order number: _not created yet_.
 
 Decided: Brinjal satin. Hidden faces left bare. Face panels both sides, because it's a Murphy bed. FF Support 5 side A only.
 
