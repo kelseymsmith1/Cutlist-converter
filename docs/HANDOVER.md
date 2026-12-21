@@ -17,9 +17,8 @@ CabinetSense (SketchUp) exports a CSV. The converter (CLC, cutlistconverter.verc
 **Next, in order**
 
 1. **Kelsey:** make a new CWorkshop test order and note its number here.
-2. **Kelsey to confirm, then Claude:** build Submit for spray (see "Submit"). Kelsey paused here, and hadn't yet said to start.
-3. Submit for the cutting list too.
-4. The rest of the backlog below.
+2. **Claude:** test the upload request on the test order, then build the one-button Submit (see "Submit").
+3. The rest of the backlog below.
 
 ## How we work
 
@@ -39,34 +38,42 @@ Decided: Brinjal satin. Hidden faces left bare. Face panels both sides, because 
 
 Model: `My Drive/Projects/276 Kendalmere GUest Room/276 Kendalmere Guest Room_v2.skp`
 
-## Submit (not built)
+## Submit (not built): one button, cutting list and spray together
 
-Kelsey's aim: edit in the converter, press Submit, and everything else happens.
+Decided by Kelsey, 21 December 2026:
 
-A web page can't start Claude, and the converter's page can't reach a signed-in CWorkshop page. A small Chrome extension can do both jobs using Kelsey's own sign-in, with no password stored. It replaces the "Apply spray" bookmark idea.
+1. Import the CabinetSense export into CLC.
+2. Edit the cutting list and spray in CLC.
+3. One button sends it all to CWorkshop: it uploads the cutting list, then adds the spray.
 
-1. Kelsey presses Submit and enters the order number.
-2. The extension opens the order and checks its number and name.
-3. It matches every row. If anything is missing or unclear, it stops and saves nothing.
-4. It shows what will change. Kelsey confirms.
-5. It saves the spray, stopping at the first failure, then reads the order back and compares every row.
-6. The converter shows the result, with a link to the order.
+Built as a small Chrome extension plus the button in CLC. A web page can't reach a signed-in CWorkshop page, but an extension can, using Kelsey's own sign-in, with no password stored. No files to download or upload.
 
-It never clicks checkout. Keep the matching and checking code separate from the browser code, so it can be tested.
+**Flow**
 
-`docs/apply-spray-reference.js` has the logic that worked on order 222569, changed to take a spray list file. The changed version hasn't been run.
+1. Kelsey presses the button and enters the order number.
+2. It checks the order exists and can still be changed. Never touch a finalised order such as 222569.
+3. If the order already has a cutting list or spray, **stop and ask** (Kelsey's choice). It says the list and all spray on that order will be replaced.
+4. It uploads the cutting list, overwriting.
+5. It reads the order back and matches every row. If anything is missing or unclear, it stops before any spray.
+6. It saves the spray, stopping at the first failure, then reads back and compares every row.
+7. CLC shows the result, with a link to the order. Kelsey clicks Update basket there to see the price.
 
-**Later, the cutting list too:** `POST /{order}/cutlist/upload.json` with form data `file` and `mode`. Not tested. Upload always comes before spray.
+It never clicks checkout. Because upload overwrites and wipes spray, running it again simply redoes everything.
 
-**To decide:** what happens if some rows already have spray? Claude's check only went ahead when none did.
+**To find out first, on a test order:**
+
+- The upload request: `POST /{order}/cutlist/upload.json`, form data `file` and `mode`. Not tested. Which `mode` overwrites, and whether it asks to confirm.
+- How to tell a finalised order from one that can change. 222569 showed `status_id` 110 and "Quoted" before it was finalised.
+- Whether the button should also create a new order. Not decided; for now Kelsey gives the number.
+
+`docs/apply-spray-reference.js` has the spray steps that worked on 222569. Keep the matching and checking code separate from the browser code, so it can be tested.
 
 ## Backlog
 
 ### Agreed plan, in order
 
 1. **Live board checks.** Done 18 December 2026 (`api/board.js`): tape, thickness, out of stock and sprayability, with a button to swap or remove a wrong tape.
-2. **Submit spray.** **Next.** Press Submit in the converter; a Chrome extension checks the order, shows the changes, saves them, reads them back and reports.
-3. **Submit the cutting list** the same way, so there are no files to handle.
+2. **Submit.** **Next.** One button that uploads the cutting list and adds the spray. See "Submit" above.
 
 ### Checks
 
