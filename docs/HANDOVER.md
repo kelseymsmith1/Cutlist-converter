@@ -16,9 +16,8 @@ CabinetSense (SketchUp) exports a CSV. The converter (CLC, cutlistconverter.verc
 
 **Next, in order**
 
-1. **Kelsey:** make a new CWorkshop test order and note its number here.
-2. **Claude:** test the upload request on the test order, then build the one-button Submit (see "Submit").
-3. The rest of the backlog below.
+1. **Claude:** build the one-button Submit (see "Submit"). Every request it needs has now worked by hand on test order 222840.
+2. The rest of the backlog below.
 
 ## How we work
 
@@ -32,7 +31,7 @@ Sprayed and read back on 18 December 2026: 82 rows matched, 47 sprayed (40 side 
 
 **Finalised by Kelsey (21 December 2026). Never change this order again.**
 
-**Testing:** use the Kendalmere export on a **new test order**, not 222569. Test order number: _not created yet_.
+**Testing:** use test order **222840** ("999 CLC test Chapel Street"), not 222569.
 
 Decided: Brinjal satin. Hidden faces left bare. Face panels both sides, because it's a Murphy bed. FF Support 5 side A only.
 
@@ -61,11 +60,19 @@ Built as a small Chrome extension plus the button in CLC. A web page can't reach
 
 It never clicks checkout. Because upload overwrites and wipes spray, running it again simply redoes everything.
 
-**To find out first, on a test order:**
+**Tested by hand on 21 December 2026** (test order 222840, from `999 CLC test Chapel Street - CutlistPlus.csv` on Kelsey's Desktop):
 
-- The upload request: `POST /{order}/cutlist/upload.json`, form data `file` and `mode`. Not tested. Which `mode` overwrites, and whether it asks to confirm.
-- How to tell a finalised order from one that can change. 222569 showed `status_id` 110 and "Quoted" before it was finalised.
-- How CWorkshop creates an order: the request, and how to name it.
+1. **Create:** on the blank order page (`/cutlist/`), `GET /project/getProjectForTemporaryUser.json` creates an order and returns `project.id` (222840, named "Order 399", `status_id` 100). It's what CWorkshop's page does on a blank order's first upload.
+2. **Name:** typed into the "Order name" box on the order page. The request behind it isn't known yet.
+3. **Upload:** `POST /{order}/cutlist/upload.json`, form data `file` and `mode` (0 = overwrite, 1 = append). A CSV in the template's columns, with section rows, worked: 72 rows, no errors. An `.xlsx` wasn't tried this way. The answer can include `confirmation` (a question to answer yes or no); this one didn't.
+4. **Spray:** 50 rows, including 9 in clear lacquer, which was new. All read back correctly.
+
+**Still to find out:**
+
+- The request that saves the order name.
+- How to tell a finalised order from one that can change. 222840 shows `status_id` 100; 222569 showed 110 before it was finalised.
+- What a `confirmation` answer looks like, and when it comes.
+- Moving the file from CLC to the CWorkshop page: the extension will do this. By hand, a 25 KB file got changed on the way and the checksum caught it, so the extension must check a checksum too.
 
 `docs/apply-spray-reference.js` has the spray steps that worked on 222569. Keep the matching and checking code separate from the browser code, so it can be tested.
 
@@ -117,7 +124,8 @@ None of these are official, so they could change. Found in CWorkshop's own pages
 | Save spray | `POST /{order}/cutlist/spray-painting/{row id}/save.json`, as form data | Yes, 47 rows |
 | Remove spray | `POST /{order}/cutlist/spray-painting/{row id}/remove.json` | No |
 | Update the price | `GET /{order}/cuttingList/optimize.json` | No |
-| Upload a list | `POST /{order}/cutlist/upload.json` | No |
+| Upload a list | `POST /{order}/cutlist/upload.json`, `file` and `mode` (0 overwrite) | Yes, CSV |
+| Create an order | `GET /project/getProjectForTemporaryUser.json`, from the blank order page | Yes |
 
 - Order page: `https://app.cworkshop.co.uk/{order}/cutlist/`
 - In `items`, a section has `is_section` and `section_name`. Skip blank rows (no `length`). Row ids change when the list is uploaded again.
@@ -126,7 +134,7 @@ None of these are official, so they could change. Found in CWorkshop's own pages
 
 | Spray field | Value |
 |---|---|
-| `painting_type` | `solid`, `primer` or `lacquer`. Only `solid` has been used on a real order |
+| `painting_type` | `solid`, `primer` or `lacquer`. `solid` and `lacquer` work; `primer` not tried |
 | `finish` | `satin` or `matt` (`matt` for primer) |
 | `paint_brand`, `paint_color` | Text, for `solid` only |
 | `panel_a_selected` | `true` |
@@ -146,6 +154,7 @@ None of these are official, so they could change. Found in CWorkshop's own pages
 | U702-ST9, 18 mm | 1 or 2. Can't be sprayed |
 | BRCPLY-BB-BB | None |
 | ASH-VN (veneer) | 1 or 2 on 16 and 19 mm, not 0.6 |
+| WALNUT-VN (walnut veneered MDF) | 1 or 2 on 16 to 38 mm; 0.6 on 10 and 13 mm |
 
 ### The upload file
 
