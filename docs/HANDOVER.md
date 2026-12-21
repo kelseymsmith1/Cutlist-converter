@@ -1,17 +1,17 @@
 # Cutlist converter: handover
 
-Last updated: 18 December 2026, 22:50
+Last updated: 21 December 2026. This is the one doc for picking the work up: status, next steps, backlog and reference. `README.md` covers how the converter works.
 
 CabinetSense (SketchUp) exports a CSV. The converter (CLC, cutlistconverter.vercel.app) checks it and makes two files: an .xlsx cutting list for CWorkshop, and a spray list.
 
 ## Start here
 
-**To open a new chat:** "Read /Users/kelsey/code/Cutlist-converter/docs/SPRAY_PLAN.md and BACKLOG.md. We're building Submit next."
+**To open a new chat:** "Read /Users/kelsey/code/Cutlist-converter/docs/HANDOVER.md. We're building Submit next."
 
 **Where things stand**
 
 - The converter is live with everything built so far: spray, removing parts, live board checks, odd-size warning. 53 tests pass.
-- Order 222569 (Kendalmere) has all its spray on. It was the first full real job done this way. Not ordered yet.
+- Order 222569 (Kendalmere) has all its spray on (18 December). It was the first full real job done this way. Not ordered yet.
 - Claude set the spray by running requests in Kelsey's signed-in Chrome. Next is doing that from a Submit button.
 
 **Next, in order**
@@ -19,20 +19,19 @@ CabinetSense (SketchUp) exports a CSV. The converter (CLC, cutlistconverter.verc
 1. **Kelsey:** finish order 222569 (see "Order 222569" below).
 2. **Kelsey to confirm, then Claude:** build Submit for spray (see "Submit"). Kelsey paused here, and hadn't yet said to start.
 3. Submit for the cutting list too.
-4. The rest of `BACKLOG.md`.
+4. The rest of the backlog below.
 
 ## How we work
 
 - Work straight on `main`, no branches. Claude edits, runs `npm test` and commits. **Kelsey pushes**, and pushing puts it live.
 - Bigger features can go to Claude Code as a written prompt.
-- `docs/` isn't in git yet, so it only exists on Kelsey's Mac. To back it up: `git add docs && git commit -m "Add docs" && git push`
 - Don't open Kelsey's models in the Trimble SketchUp connector without asking. It sends a copy to Trimble's cloud.
 
 ## Order 222569: Kendalmere Close - Guest Room
 
 Sprayed and read back on 18 December 2026: 82 rows matched, 47 sprayed (40 side A only, 7 both sides), Farrow & Ball Brinjal, satin. No edge errors.
 
-**Left to do (Kelsey)**
+**Left to do (Kelsey), as of 18 December. Not confirmed since.**
 
 - Click **Update basket**. Until then the order shows the old £1,370.20 before VAT, without spray.
 - Open Spray on one both-sides row and one side A row to check them.
@@ -65,6 +64,32 @@ It never clicks checkout. Keep the matching and checking code separate from the 
 **Later, the cutting list too:** `POST /{order}/cutlist/upload.json` with form data `file` and `mode`. Not tested. Upload always comes before spray.
 
 **To decide:** what happens if some rows already have spray? Claude's check only went ahead when none did.
+
+## Backlog
+
+### Agreed plan, in order
+
+1. **Live board checks.** Done 18 December 2026 (`api/board.js`): tape, thickness, out of stock and sprayability, with a button to swap or remove a wrong tape.
+2. **Submit spray.** **Next.** Press Submit in the converter; a Chrome extension checks the order, shows the changes, saves them, reads them back and reports.
+3. **Submit the cutting list** the same way, so there are no files to handle.
+
+### Checks
+
+- **Odd one out: size** (asked for by Kelsey). Done 18 December 2026. Cabinets only; loose parts are left alone.
+- **Odd one out: thickness, for loose parts** (suggested). Group names that differ only by number (Rail 1, 2, 3) and compare thickness only. Would have caught Rail 2 at 7 mm when the others were 6 mm. Don't compare length or width: scribes, infills and supports vary on purpose.
+- **Odd one out: spray** (suggested). Same groups, different spray. Would have caught FF Support 5 on both sides when the other supports were side A.
+- **Colour with no core** (suggested). A material such as `brinjal`, with no `+mdf`, means the palette wasn't set, so the spray can't be read.
+- A mistyped board code only gets an amber label and can still be downloaded.
+- A blank or zero quantity becomes 1 with no warning.
+
+### Editing
+
+- **Edit part sizes in the converter** (suggested). Sizes can only be changed in CabinetSense now, so a wrong size means a new export.
+- **Clear a whole job** (suggested). Removes its edits, colours and ignored checks in one go.
+
+### Prices
+
+- **Check spray prices against a real basket.** Use order 222569 once "Update basket" has been clicked.
 
 ## Rules for setting spray
 
