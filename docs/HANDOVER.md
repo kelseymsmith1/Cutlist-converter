@@ -50,13 +50,14 @@ Built as a small Chrome extension plus the button in CLC. A web page can't reach
 
 **Flow**
 
-1. Kelsey presses the button and enters the order number.
-2. It checks the order exists and can still be changed. Never touch a finalised order such as 222569.
-3. If the order already has a cutting list or spray, **stop and ask** (Kelsey's choice). It says the list and all spray on that order will be replaced.
-4. It uploads the cutting list, overwriting.
-5. It reads the order back and matches every row. If anything is missing or unclear, it stops before any spray.
-6. It saves the spray, stopping at the first failure, then reads back and compares every row.
-7. CLC shows the result, with a link to the order. Kelsey clicks Update basket there to see the price.
+1. Kelsey presses the button.
+2. **First time for a job, CLC creates the order** on CWorkshop (decided by Kelsey) and remembers its number with the job, named after the job.
+3. **After that, it sends to the same order and overwrites it.** If that order already has a cutting list or spray, **stop and ask** first (Kelsey's choice), saying both will be replaced.
+4. If the order can no longer be changed (finalised, such as 222569), never touch it. Offer to create a new order instead.
+5. It uploads the cutting list, overwriting.
+6. It reads the order back and matches every row. If anything is missing or unclear, it stops before any spray.
+7. It saves the spray, stopping at the first failure, then reads back and compares every row.
+8. CLC shows the result, with a link to the order. Kelsey clicks Update basket there to see the price.
 
 It never clicks checkout. Because upload overwrites and wipes spray, running it again simply redoes everything.
 
@@ -64,7 +65,7 @@ It never clicks checkout. Because upload overwrites and wipes spray, running it 
 
 - The upload request: `POST /{order}/cutlist/upload.json`, form data `file` and `mode`. Not tested. Which `mode` overwrites, and whether it asks to confirm.
 - How to tell a finalised order from one that can change. 222569 showed `status_id` 110 and "Quoted" before it was finalised.
-- Whether the button should also create a new order. Not decided; for now Kelsey gives the number.
+- How CWorkshop creates an order: the request, and how to name it.
 
 `docs/apply-spray-reference.js` has the spray steps that worked on 222569. Keep the matching and checking code separate from the browser code, so it can be tested.
 
