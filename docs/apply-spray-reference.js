@@ -1,4 +1,4 @@
-// Reference for building Submit. Not part of the site.
+// How spray was first set by hand. Not part of the site: extension/flow.js now does this job.
 // The same logic set 47 rows on order 222569 on 18 December 2026, run in the signed-in order page.
 // This copy takes a spray list file instead of a list typed in, and HAS NOT BEEN RUN in this form.
 // Order: read -> check -> Kelsey's OK -> apply -> verify.

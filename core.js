@@ -238,7 +238,9 @@ export function reconcileJob(saved, parts) {
     dropped.push(d);
   }
   const ignored = (saved?.ignored || []).filter(k => { const m = PART_CHECK.exec(k); return !m || ids.has(m[2]); });
-  return { job: { over, ignored, surf: saved?.surf || {}, sheen: saved?.sheen || "" }, dropped };
+  const job = { over, ignored, surf: saved?.surf || {}, sheen: saved?.sheen || "" };
+  if (saved?.cw) job.cw = saved.cw; // the CWorkshop order this job was sent to
+  return { job, dropped };
 }
 
 /* ---------- Description ---------- */
@@ -430,6 +432,10 @@ export function exportRows(parts, ctx) {
   }
   return out;
 }
+
+// The same rows as the .xlsx, as the CSV that Send uploads.
+const csvCell = v => (/[",\r\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v));
+export const exportCSV = (parts, ctx) => [XLSX_HEADERS, ...exportRows(parts, ctx)].map(r => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
 
 /* ---------- Spray list ---------- */
 // Every row on the order, sprayed or not, so the whole order can be checked when it's read back.

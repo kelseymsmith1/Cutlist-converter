@@ -1,23 +1,24 @@
 # Cutlist converter: handover
 
-Last updated: 21 December 2026. This is the one doc for picking the work up: status, next steps, backlog and reference. `README.md` covers how the converter works.
+Last updated: 26 December 2026. This is the one doc for picking the work up: status, next steps, backlog and reference. `README.md` covers how the converter works.
 
-CabinetSense (SketchUp) exports a CSV. The converter (CLC, cutlistconverter.vercel.app) checks it and makes two files: an .xlsx cutting list for CWorkshop, and a spray list.
+CabinetSense (SketchUp) exports a CSV. The converter (CLC, cutlistconverter.vercel.app) checks it, then sends the cutting list and spray to a CWorkshop order with one button. It can still make the two files instead: an .xlsx cutting list and a spray list.
 
 ## Start here
 
-**To open a new chat:** "Read /Users/kelsey/code/Cutlist-converter/docs/HANDOVER.md. We're building Submit next."
+**To open a new chat:** "Read /Users/kelsey/code/Cutlist-converter/docs/HANDOVER.md. Pick up from 'Next, in order'."
 
 **Where things stand**
 
-- The converter is live with everything built so far: spray, removing parts, live board checks, odd-size warning. 53 tests pass.
+- The converter is live with spray, removing parts, live board checks and the odd-size warning.
+- **Send to CWorkshop is built (26 December 2026) but not yet used on the real CWorkshop.** 67 tests pass, and the real extension was run in a browser against a stand-in CWorkshop.
 - Order 222569 (Kendalmere) is sprayed and finalised. Don't change it. Test on a new order instead. It was the first full real job done this way.
-- Claude set the spray by running requests in Kelsey's signed-in Chrome. Next is doing that from a Submit button.
 
 **Next, in order**
 
-1. **Claude:** build the one-button Submit (see "Submit"). Every request it needs has now worked by hand on test order 222840.
-2. The rest of the backlog below.
+1. **Kelsey:** push, add the extension (see "Send"), then send a test job to a **new** order. Look it over on CWorkshop.
+2. **Claude:** fix anything that turns up, then record it here as tested.
+3. The rest of the backlog below.
 
 ## How we work
 
@@ -31,57 +32,46 @@ Sprayed and read back on 18 December 2026: 82 rows matched, 47 sprayed (40 side 
 
 **Finalised by Kelsey (21 December 2026). Never change this order again.**
 
-**Testing:** use test order **222840** ("999 CLC test Chapel Street"), not 222569.
+**Testing:** never on 222569. Test order 222840 ("999 CLC test Chapel Street") had been changed on CWorkshop by 26 December: 71 rows, 49 with spray, and priced. Sending to it would replace that, so use a new order.
 
 Decided: Brinjal satin. Hidden faces left bare. Face panels both sides, because it's a Murphy bed. FF Support 5 side A only.
 
 Model: `My Drive/Projects/276 Kendalmere GUest Room/276 Kendalmere Guest Room_v2.skp`
 
-## Submit (not built): one button, cutting list and spray together
+## Send to CWorkshop: one button, cutting list and spray together
 
-Decided by Kelsey, 21 December 2026:
+Import the CabinetSense export, edit the cutting list and spray in CLC, then press **Send to CWorkshop**. A small Chrome extension does the sending, using Kelsey's own CWorkshop sign-in. No password is stored.
 
-1. Import the CabinetSense export into CLC.
-2. Edit the cutting list and spray in CLC.
-3. One button sends it all to CWorkshop: it uploads the cutting list, then adds the spray.
+**Adding the extension (once):** in Chrome, open `chrome://extensions`, turn on Developer mode, press Load unpacked, choose `code/Cutlist-converter/extension`, then reload CLC. After any change to that folder, press the reload arrow on the extension there. It isn't updated by pushing.
 
-Built as a small Chrome extension plus the button in CLC. A web page can't reach a signed-in CWorkshop page, but an extension can, using Kelsey's own sign-in, with no password stored. No files to download or upload.
+**What it does**
 
-**Flow**
+1. Checks the sign-in and the order. Nothing is changed.
+2. Shows what will be sent, with the spray and its estimated cost, and waits for Send.
+3. First time for a job: creates the order, names it, and saves the number with the job straight away. After that it sends to the same order.
+4. If the order already has rows or spray, it says so and asks before replacing them (Kelsey's choice).
+5. Uploads the cutting list, overwriting. Reads it back and matches every row. Any problem stops it before spray.
+6. Saves the spray, stopping at the first failure. Reads back and compares every row.
+7. Links to the order. Kelsey presses Update basket there to see the price.
 
-1. Kelsey presses the button.
-2. **First time for a job, CLC creates the order** on CWorkshop (decided by Kelsey) and remembers its number with the job, named after the job.
-3. **After that, it sends to the same order and overwrites it.** If that order already has a cutting list or spray, **stop and ask** first (Kelsey's choice), saying both will be replaced.
-4. If the order can no longer be changed (finalised, such as 222569), never touch it. Offer to create a new order instead.
-5. It uploads the cutting list, overwriting.
-6. It reads the order back and matches every row. If anything is missing or unclear, it stops before any spray.
-7. It saves the spray, stopping at the first failure, then reads back and compares every row.
-8. CLC shows the result, with a link to the order. Kelsey clicks Update basket there to see the price.
+**Safety**
 
-It never clicks checkout. Because upload overwrites and wipes spray, running it again simply redoes everything.
+- An order is only touched if CWorkshop says it can be edited (`can_edit` true, not `blocked`) **and** its status is 50, 100 or 110. 222569 shows `can_edit` false, status 400.
+- If the order changed between the check and Send, nothing is sent.
+- The file's SHA-256 is checked before anything is sent.
+- Only the known spray fields can be sent, so never `price_override`.
+- It never goes near the basket or checkout.
+- If CWorkshop asks its own yes/no question on upload, Kelsey sees it and answers. What it asks, and when, hasn't been seen.
+- It accepts requests only from cutlistconverter.vercel.app, so it can't be tried on localhost or a preview.
 
-**Tested by hand on 21 December 2026** (test order 222840, from `999 CLC test Chapel Street - CutlistPlus.csv` on Kelsey's Desktop):
-
-1. **Create:** on the blank order page (`/cutlist/`), `GET /project/getProjectForTemporaryUser.json` creates an order and returns `project.id` (222840, named "Order 399", `status_id` 100). It's what CWorkshop's page does on a blank order's first upload.
-2. **Name:** typed into the "Order name" box on the order page. The request behind it isn't known yet.
-3. **Upload:** `POST /{order}/cutlist/upload.json`, form data `file` and `mode` (0 = overwrite, 1 = append). A CSV in the template's columns, with section rows, worked: 72 rows, no errors. An `.xlsx` wasn't tried this way. The answer can include `confirmation` (a question to answer yes or no); this one didn't.
-4. **Spray:** 50 rows, including 9 in clear lacquer, which was new. All read back correctly.
-
-**Still to find out:**
-
-- The request that saves the order name.
-- How to tell a finalised order from one that can change. 222840 shows `status_id` 100; 222569 showed 110 before it was finalised.
-- What a `confirmation` answer looks like, and when it comes.
-- Moving the file from CLC to the CWorkshop page: the extension will do this. By hand, a 25 KB file got changed on the way and the checksum caught it, so the extension must check a checksum too.
-
-`docs/apply-spray-reference.js` has the spray steps that worked on 222569. Keep the matching and checking code separate from the browser code, so it can be tested.
+**Not yet proven on the real site:** the rename request, and running all of it from the extension. Create, upload (as CSV) and spray all worked by hand on 222840.
 
 ## Backlog
 
 ### Agreed plan, in order
 
 1. **Live board checks.** Done 18 December 2026 (`api/board.js`): tape, thickness, out of stock and sprayability, with a button to swap or remove a wrong tape.
-2. **Submit.** **Next.** One button that uploads the cutting list and adds the spray. See "Submit" above.
+2. **Send.** Built 26 December 2026, to be tried on a real order. See "Send" above.
 
 ### Checks
 
@@ -103,7 +93,7 @@ It never clicks checkout. Because upload overwrites and wipes spray, running it 
 
 ## Rules for setting spray
 
-These apply to Claude now, and to the extension later.
+These apply to Claude, and are built into the extension.
 
 1. Upload the final cutting list first. Spray goes on last.
 2. Check the order number. Show the spray list and wait for Kelsey's OK.
@@ -125,7 +115,14 @@ None of these are official, so they could change. Found in CWorkshop's own pages
 | Remove spray | `POST /{order}/cutlist/spray-painting/{row id}/remove.json` | No |
 | Update the price | `GET /{order}/cuttingList/optimize.json` | No |
 | Upload a list | `POST /{order}/cutlist/upload.json`, `file` and `mode` (0 overwrite) | Yes, CSV |
+| Answer its question | The same upload with `?confirmation=1` (yes) or `2` (no) | No |
 | Create an order | `GET /project/getProjectForTemporaryUser.json`, from the blank order page | Yes |
+| Name an order | `POST /{order}/orders/rename.json`, `name` as form data | No |
+| Can it be changed? | `GET /{order}/user/session.json`: `logged_in`, `is_guest`, `can_edit`, `blocked`, `project.status_id` | Yes |
+
+- `session.json` also holds account details, including a password field. Never print or save it; read only the fields above.
+- Statuses: 50 temporary, 100 saved, 110 quoted, 112 quote expired, 120 revision, 140 correction, 200 submitted, 300 processing, 400 production, 500 completed, 600 and up shipped or cancelled.
+
 
 - Order page: `https://app.cworkshop.co.uk/{order}/cutlist/`
 - In `items`, a section has `is_section` and `section_name`. Skip blank rows (no `length`). Row ids change when the list is uploaded again.
@@ -203,6 +200,9 @@ Leave the **Shop Material name blank** and set the palette. The CSV then says wh
 | `paints.js` | Farrow & Ball names |
 | `app.js`, `index.html`, `styles.css` | The page |
 | `api/decors.js`, `api/board.js` | Vercel functions that read CWorkshop's catalogue and board options |
+| `send.js` | The Send button and its dialog. Talks to the extension |
+| `extension/flow.js` | The sending itself: check, create, upload, match, spray, read back. Tested by `send.test.js` |
+| `extension/background.js`, `bridge.js` | Open the CWorkshop tab, and pass messages between it and CLC |
 | `*.test.js` | Tests, run with `npm test` |
 
 - The CSV is never uploaded or saved. Edits are saved in the browser by model name (`cwc-job-v2:`), and board and edge matches are shared by every job (`cwc-maps-v2`).

@@ -135,3 +135,17 @@ td.spray select.edit{border:2px solid var(--accent);background:var(--accent-soft
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:90px;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:13px;z-index:20;max-width:calc(100% - 32px);display:flex;gap:12px;align-items:center}
 .toast .btn{background:transparent;color:var(--bg);border-color:var(--muted)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+
+/* Send to CWorkshop */
+.send{width:min(540px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;padding:22px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink)}
+.send::backdrop{background:rgba(10,16,13,.5)}
+.send h2{margin:0 0 10px;font-family:var(--f-display);font-size:20px}
+.send p{margin:0 0 10px}
+.send a{color:var(--accent)}
+.send ul,.send ol{margin:0 0 12px;padding-left:20px}
+.send label{display:block;margin:0 0 12px;font-weight:500}
+.send input{display:block;width:100%;margin-top:4px}
+.send .alert{padding:10px 12px;border-radius:8px;background:var(--warn-soft);color:var(--warn)}
+.send .alert.bad{background:var(--bad-soft);color:var(--bad)}
+.send progress{width:100%;accent-color:var(--accent)}
+.send-btns{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:16px}

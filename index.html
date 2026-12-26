@@ -19,21 +19,22 @@
   <label class="btn" for="file">Open CSV</label>
   <input type="file" id="file" accept=".csv,text/csv" hidden>
   <button class="btn" id="sprayBtn" type="button" disabled hidden>Download spray list</button>
-  <button class="btn primary" id="dlBtn" type="button" disabled>Download for CWorkshop</button>
+  <button class="btn" id="dlBtn" type="button" disabled>Download for CWorkshop</button>
+  <button class="btn primary" id="sendBtn" type="button" disabled>Send to CWorkshop</button>
 </div></header>
 
 <main class="wrap" id="main">
   <section class="empty" id="empty">
     <div class="drop" id="drop">
       <p class="drop-title">Drop a CabinetSense cutlist CSV here</p>
-      <p class="hint">Export from CabinetSense as CutList Plus CSV, then drop the file in. Nothing is uploaded: the file stays in your browser.</p>
+      <p class="hint">Export from CabinetSense as CutList Plus CSV, then drop the file in. It stays in your browser until you press Send.</p>
       <label class="btn primary" for="file">Choose file</label>
     </div>
     <ol class="how">
       <li><strong>Match boards</strong> to the CWorkshop catalogue. Matches are remembered.</li>
       <li><strong>Confirm spray.</strong> Colours come from the CabinetSense palette. Leave the shop material name blank.</li>
       <li><strong>Check edges.</strong> Tape is suggested from the board and your CabinetSense edge codes. Fix any part, or many at once.</li>
-      <li><strong>Download</strong> the .xlsx and upload it to your CWorkshop order.</li>
+      <li><strong>Send</strong> the cutting list and spray to CWorkshop with one button, or download the files.</li>
     </ol>
   </section>
 
@@ -137,6 +138,8 @@
     <button class="btn ghost" id="bkClear" type="button">Clear selection</button>
   </div>
 </div></div>
+
+<dialog class="send" id="sendDlg" aria-labelledby="sendTitle"><h2 id="sendTitle"></h2><div id="sendBody" aria-live="polite"></div><div class="send-btns" id="sendBtns"></div></dialog>
 
 <datalist id="catList"></datalist>
 <datalist id="brandList"></datalist>

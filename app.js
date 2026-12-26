@@ -1,6 +1,7 @@
-import { readParts, matKey, autoMatch as matchBoards, suggestTape, resolve, checks, exportRows, exportItems, sprayList, description, roundedCount, hasTape, SCRIBE, codeMatchesTape, editPart, reconcileJob, inOrder, isRemoved, JOB_KEY, groupParts, isSectionRow, LOOSE, TAPES, tapesOn, boardAt, isScribeCode, EDGE_NAMES, XLSX_HEADERS } from "./core.js";
+import { readParts, matKey, autoMatch as matchBoards, suggestTape, resolve, checks, exportRows, exportCSV, exportItems, sprayList, description, roundedCount, hasTape, SCRIBE, codeMatchesTape, editPart, reconcileJob, inOrder, isRemoved, JOB_KEY, groupParts, isSectionRow, LOOSE, TAPES, tapesOn, boardAt, isScribeCode, EDGE_NAMES, XLSX_HEADERS } from "./core.js";
 import { SPRAY_TYPES, SHEENS, surfacesIn, surfaceFor, sprayChoices, sprayLabel, sprayTotals, sprayedArea, coreKey } from "./spray.js";
 import { FARROW_AND_BALL } from "./paints.js";
+import { initSend } from "./send.js";
 
 const MAPS_KEY = "cwc-maps-v2";
 const CAT_KEY = "cwc-catalogue-v1";
@@ -295,6 +296,8 @@ function renderSummary() {
   $("sprayBtn").hidden = !surfacesIn(inUse).length;
   $("sprayBtn").disabled = allBad > 0 || checking.size > 0 || !exportItems(parts, ctx()).some(i => i.spray.mode);
   $("sprayBtn").title = allBad ? "Fix the red items in Checks first" : "";
+  $("sendBtn").disabled = allBad > 0 || checking.size > 0 || !rows.length;
+  $("sendBtn").title = allBad ? "Fix the red items in Checks first" : "";
 }
 
 function renderBulk() {
@@ -503,6 +506,21 @@ $("sprayBtn").onclick = () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   toast(`Downloaded ${name}`);
 };
+// Send: the cutting list and the spray, straight to the order. See send.js.
+const send = initSend({
+  jobKey: () => jobName,
+  data() {
+    const list = sprayList(parts, ctx(), jobName);
+    return { name: job.cw?.name || fileBase(), order: job.cw?.order ?? null, list, csv: exportCSV(parts, ctx()), spray: sprayTotals(exportItems(parts, ctx()), job.sheen || "satin"), warnings: lastIssues.filter(i => i.level === "warn").length };
+  },
+  // Saved against the job that was sent, even if another file has been opened since.
+  remember(key, cw) {
+    if (key === jobName) { job.cw = cw; saveJob(); return; }
+    const k = JOB_KEY + key, saved = store.get(k, null);
+    store.set(k, { over: {}, ignored: [], surf: {}, sheen: "", ...saved, cw });
+  },
+});
+$("sendBtn").onclick = () => send.open();
 $("brandList").innerHTML = `<option value="${esc(FARROW_AND_BALL)}">`;
 
 /* ---------- drag & drop ---------- */
