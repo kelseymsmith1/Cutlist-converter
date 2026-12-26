@@ -11,14 +11,13 @@ CabinetSense (SketchUp) exports a CSV. The converter (CLC, cutlistconverter.verc
 **Where things stand**
 
 - The converter is live with spray, removing parts, live board checks and the odd-size warning.
-- **Send to CWorkshop is built (26 December 2026) but not yet used on the real CWorkshop.** 68 tests pass, and the real extension was run in a browser against a stand-in CWorkshop.
+- **Send to CWorkshop works on the real site** (Kelsey, 26 December 2026, order 223162, extension 1.0.1). 68 tests pass.
 - Order 222569 (Kendalmere) is sprayed and finalised. Don't change it. Test on a new order instead. It was the first full real job done this way.
 
 **Next, in order**
 
-1. **Kelsey:** push, add the extension (see "Send"), then send a test job to a **new** order. Look it over on CWorkshop.
-2. **Claude:** fix anything that turns up, then record it here as tested.
-3. The rest of the backlog below.
+1. Use Send on the next real job.
+2. The rest of the backlog below. Suggested first: a blank or zero quantity becomes 1 with no warning, and a mistyped board code can still be sent.
 
 ## How we work
 
@@ -66,14 +65,14 @@ Import the CabinetSense export, edit the cutting list and spray in CLC, then pre
 
 **First real send, 26 December 2026 (order 223162):** signed in, created the order and uploaded 75 rows in 10 sections. It then stopped before spray, wrongly: CWorkshop's `errors` answer has an entry for every row, good or bad (row id, then field, then `message` and `value`), and all 75 were counted. Fixed in extension 1.0.1: only a field with a `message` counts.
 
-**Not yet proven on the real site:** the rename request, and running all of it from the extension. Create, upload (as CSV) and spray all worked by hand on 222840.
+Kelsey then sent it again with 1.0.1 and reported that it works well. Still not seen: CWorkshop's own yes/no question on upload.
 
 ## Backlog
 
 ### Agreed plan, in order
 
 1. **Live board checks.** Done 18 December 2026 (`api/board.js`): tape, thickness, out of stock and sprayability, with a button to swap or remove a wrong tape.
-2. **Send.** Built 26 December 2026, to be tried on a real order. See "Send" above.
+2. **Send.** Done 26 December 2026. See "Send" above.
 
 ### Checks
 
@@ -119,7 +118,7 @@ None of these are official, so they could change. Found in CWorkshop's own pages
 | Upload a list | `POST /{order}/cutlist/upload.json`, `file` and `mode` (0 overwrite) | Yes, CSV |
 | Answer its question | The same upload with `?confirmation=1` (yes) or `2` (no) | No |
 | Create an order | `GET /project/getProjectForTemporaryUser.json`, from the blank order page | Yes |
-| Name an order | `POST /{order}/orders/rename.json`, `name` as form data | No |
+| Name an order | `POST /{order}/orders/rename.json`, `name` as form data | Yes |
 | Can it be changed? | `GET /{order}/user/session.json`: `logged_in`, `is_guest`, `can_edit`, `blocked`, `project.status_id` | Yes |
 
 - `session.json` also holds account details, including a password field. Never print or save it; read only the fields above.
