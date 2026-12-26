@@ -54,6 +54,13 @@ globalThis.clcFlow = (() => {
     return { problems: out, pairs };
   }
 
+  // What CWorkshop said about each row: row id -> field -> { message, value }. Rows with nothing
+  // wrong are listed too, so only a field with a message counts, as on their own page.
+  function uploadErrors(errors, rows) {
+    return Object.entries(errors || {}).flatMap(([id, fields]) => Object.values(fields || {}).filter(f => f?.message)
+      .map(f => `${rows.find(r => r.id === Number(id))?.description || "A row"}: ${String(f.message).replace(/<[^>]*>/g, " ").trim()}`));
+  }
+
   // Is the spray on a row exactly what was asked for?
   function sprayMatches(f, s) {
     if (!f || !s) return !f === !s;
@@ -139,15 +146,14 @@ globalThis.clcFlow = (() => {
         if (up.confirmation) return { state: "question", order, print: now.print, message: String(up.confirmation.message || ""), yes: String(up.confirmation.yes || "Yes"), no: String(up.confirmation.no || "No") };
         if (!up.success) throw new Error(`CWorkshop didn't take the cutting list: ${up.error?.message || "no reason given"}`);
         where = "The cutting list is on the order, but no spray.";
-        const errors = Object.keys(up.errors || {}).length;
-        if (errors) throw new Error(`CWorkshop found a problem with ${plural(errors, "row")}. Open the order to see it.`);
 
         progress({ step: "compare", order });
         let rows = await read(order);
         for (let i = 0; i < 3 && rows.length !== p.list.rows.length; i++) { await wait(1500); rows = await read(order); }
         const { problems, pairs } = match(p.list, rows);
+        problems.unshift(...uploadErrors(up.errors, rows));
         if (rows.some(r => r.spraying)) problems.push("The new list already has spray on it");
-        if (problems.length) throw new Error(`The order doesn't match your list. ${some(problems)}`);
+        if (problems.length) throw new Error(`Something isn't right on the order. ${some(problems)}`);
 
         const todo = pairs.filter(x => x.want.form);
         let done = 0;

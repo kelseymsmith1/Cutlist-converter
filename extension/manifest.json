@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CLC: send to CWorkshop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Lets the Cutlist Converter send a cutting list and its spray to your own CWorkshop order. It never checks out.",
   "permissions": ["scripting"],
   "host_permissions": ["https://app.cworkshop.co.uk/*"],

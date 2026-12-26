@@ -11,7 +11,7 @@ CabinetSense (SketchUp) exports a CSV. The converter (CLC, cutlistconverter.verc
 **Where things stand**
 
 - The converter is live with spray, removing parts, live board checks and the odd-size warning.
-- **Send to CWorkshop is built (26 December 2026) but not yet used on the real CWorkshop.** 67 tests pass, and the real extension was run in a browser against a stand-in CWorkshop.
+- **Send to CWorkshop is built (26 December 2026) but not yet used on the real CWorkshop.** 68 tests pass, and the real extension was run in a browser against a stand-in CWorkshop.
 - Order 222569 (Kendalmere) is sprayed and finalised. Don't change it. Test on a new order instead. It was the first full real job done this way.
 
 **Next, in order**
@@ -63,6 +63,8 @@ Import the CabinetSense export, edit the cutting list and spray in CLC, then pre
 - It never goes near the basket or checkout.
 - If CWorkshop asks its own yes/no question on upload, Kelsey sees it and answers. What it asks, and when, hasn't been seen.
 - It accepts requests only from cutlistconverter.vercel.app, so it can't be tried on localhost or a preview.
+
+**First real send, 26 December 2026 (order 223162):** signed in, created the order and uploaded 75 rows in 10 sections. It then stopped before spray, wrongly: CWorkshop's `errors` answer has an entry for every row, good or bad (row id, then field, then `message` and `value`), and all 75 were counted. Fixed in extension 1.0.1: only a field with a `message` counts.
 
 **Not yet proven on the real site:** the rename request, and running all of it from the extension. Create, upload (as CSV) and spray all worked by hand on 222840.
 

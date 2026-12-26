@@ -38,7 +38,8 @@ function shop({ orders = {}, signedIn = true, hooks = {} } = {}) {
       o.items = parseCSV(await opt.body.get("file").text()).slice(1).map(r => (r[10] === "Section name" ? { id: id++, is_section: true, section_name: r[0] }
         : { id: id++, material: r[0], thickness: +r[1], length: +r[2], width: +r[3], quantity: +r[4], description: r[5], edging_tape_l1_id: tape(r[6]), edging_tape_l2_id: tape(r[7]), edging_tape_w1_id: tape(r[8]), edging_tape_w2_id: tape(r[9]), spraying: null }));
       hooks.uploaded?.(o);
-      return answer({ success: 1, errors: [] });
+      // As the real one does: every row is listed, whether or not anything is wrong with it.
+      return answer({ success: 1, errors: Object.fromEntries(o.items.filter(i => i.length).map((i, k) => [i.id, k ? {} : { material: { message: null, value: i.material } }])) });
     }
     const m = /^cutlist\/spray-painting\/(\d+)\/save\.json$/.exec(rest);
     if (m) {
@@ -49,7 +50,7 @@ function shop({ orders = {}, signedIn = true, hooks = {} } = {}) {
     throw new Error("Unexpected request: " + path);
   };
   const steps = [];
-  return { orders, calls, steps, posts: () => calls.filter(c => c.startsWith("POST")), flow: make({ fetch, progress: p => steps.push(p), wait: async () => {} }) };
+  return { orders, calls, steps, fetch, posts: () => calls.filter(c => c.startsWith("POST")), flow: make({ fetch, progress: p => steps.push(p), wait: async () => {} }) };
 }
 
 test("CSV: the same rows as the .xlsx, and a comma in a cabinet name survives", async () => {
@@ -151,6 +152,19 @@ test("a row that comes back wrong stops it before any spray", async () => {
     await assert.rejects(s.flow.send({ ...payload, order: null }), e => { assert.match(e.message, re); assert.match(e.where, /no spray/); assert.equal(e.order, 222900); return true; });
     assert.equal(s.calls.some(c => c.includes("spray-painting")), false);
   }
+});
+
+test("a real message from CWorkshop stops it, and says which row", async () => {
+  const { payload } = await job(), s = shop();
+  const real = make({ wait: async () => {}, fetch: async (path, opt) => {
+    const r = await s.fetch(path, opt);
+    if (!path.includes("upload.json")) return r;
+    const j = await r.json(), id = Object.keys(j.errors)[1];
+    j.errors[id] = { length: { message: "<b>Too long</b>", value: 9 } };
+    return { status: 200, json: async () => j };
+  } });
+  await assert.rejects(real.send({ ...payload, order: null }), e => { assert.match(e.message, /Cab\.1 \w+: Too long/); assert.match(e.where, /no spray/); return true; });
+  assert.equal(s.calls.some(c => c.includes("spray-painting")), false);
 });
 
 test("spray stops at the first failure and says how far it got", async () => {

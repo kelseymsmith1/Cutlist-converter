@@ -1,7 +1,8 @@
 // The "Send to CWorkshop" button: talks to the Chrome extension (extension/) and shows each step.
 // Nothing is sent until Kelsey has seen what will happen and pressed Send.
 
-const MIN_VERSION = 1; // the extension's major version this page works with
+const NEEDS = [1, 0, 1]; // the oldest extension version this page works with
+const tooOld = v => { const a = v.split(".").map(Number), i = NEEDS.findIndex((n, k) => n !== (a[k] || 0)); return i >= 0 && (a[i] || 0) < NEEDS[i]; };
 const ORDER_URL = n => `https://app.cworkshop.co.uk/${n}/cutlist/`;
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -62,13 +63,13 @@ export function initSend({ jobKey, data, remember }) {
     let version = "";
     try { version = (await ask("hello", null, { timeout: 1500 })).version; } catch {}
     if (me !== run) return;
-    if (!version || parseInt(version) !== MIN_VERSION) return needExtension(version);
+    if (!version || tooOld(version)) return needExtension(version);
     check(me, key, d, d.order);
   }
 
   function needExtension(old) {
     show(old ? "Update the extension" : "Add the extension first", old
-      ? "<p>The extension doesn't match this page. In Chrome, open <strong>chrome://extensions</strong>, press the reload arrow on <strong>CLC: send to CWorkshop</strong>, then reload this page.</p>"
+      ? "<p>The extension is out of date. In Chrome, open <strong>chrome://extensions</strong>, press the reload arrow on <strong>CLC: send to CWorkshop</strong>, then reload this page.</p>"
       : `<p>Sending needs a small Chrome extension, which uses your own CWorkshop sign-in. You only do this once.</p>
         <ol><li>In Chrome, open <strong>chrome://extensions</strong>.</li><li>Turn on <strong>Developer mode</strong>, top right.</li>
         <li>Press <strong>Load unpacked</strong> and choose <strong>code/Cutlist-converter/extension</strong>.</li><li>Reload this page.</li></ol>`, [closeBtn("Close")]);
