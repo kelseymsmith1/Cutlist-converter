@@ -11,13 +11,13 @@ CabinetSense (SketchUp) exports a CSV. The converter (CLC, cutlistconverter.verc
 **Where things stand**
 
 - The converter is live with spray, removing parts, live board checks and the odd-size warning.
-- **Send to CWorkshop works on the real site** (Kelsey, 26 December 2026, order 223162, extension 1.0.1). 68 tests pass.
+- **Send to CWorkshop works on the real site** (Kelsey, 26 December 2026, order 223162, extension 1.0.1). 70 tests pass.
 - Order 222569 (Kendalmere) is sprayed and finalised. Don't change it. Test on a new order instead. It was the first full real job done this way.
 
 **Next, in order**
 
 1. Use Send on the next real job.
-2. The rest of the backlog below. Suggested first: a blank or zero quantity becomes 1 with no warning, and a mistyped board code can still be sent.
+2. The rest of the backlog below.
 
 ## How we work
 
@@ -80,8 +80,8 @@ Kelsey then sent it again with 1.0.1 and reported that it works well. Still not 
 - **Odd one out: thickness, for loose parts** (suggested). Group names that differ only by number (Rail 1, 2, 3) and compare thickness only. Would have caught Rail 2 at 7 mm when the others were 6 mm. Don't compare length or width: scribes, infills and supports vary on purpose.
 - **Odd one out: spray** (suggested). Same groups, different spray. Would have caught FF Support 5 on both sides when the other supports were side A.
 - **Colour with no core** (suggested). A material such as `brinjal`, with no `+mdf`, means the palette wasn't set, so the spray can't be read.
-- A mistyped board code only gets an amber label and can still be downloaded.
-- A blank or zero quantity becomes 1 with no warning.
+- **Mistyped board code.** Done 26 December 2026. A code that isn't in the catalogue blocks Send and the downloads. If the catalogue didn't load, it's a warning instead.
+- **Blank, zero or odd quantity.** Done 26 December 2026. It blocks Send and the downloads until you press Use 1, remove the part, or export again.
 
 ### Editing
 

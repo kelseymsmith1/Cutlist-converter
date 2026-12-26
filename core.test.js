@@ -397,3 +397,27 @@ test("0.6 exports with a square finish, everything else radius", () => {
   const { parts, ctx } = on(VEN, [["", "A", ["0.6", "", "", ""]], ["", "B", ["0.6", "1", "", ""]], ["", "C", ["1", "", "", ""]], ["", "D", ["", "", "", ""]]]);
   assert.deepEqual(exportRows(parts, ctx).map(r => r[FINISH]), ["SQ", "SQ", "RD", ""]);
 });
+
+test("a board code that isn't in the catalogue blocks; no catalogue is only a warning", () => {
+  const { parts, ctx } = setup([["C", "Side", ["1", "1", "1", "1"]]]);
+  assert.equal(kinds(parts, ctx).includes("code"), false);
+  ctx.maps.mat["W1000 ST9|18"].code = "W1000-ST99";
+  assert.equal(checks(parts, ctx).find(i => i.kind === "code").level, "bad");
+  ctx.catByCode = new Map();
+  assert.equal(kinds(parts, ctx).includes("code"), false);
+  assert.equal(checks(parts, ctx).find(i => i.kind === "nocat").level, "warn");
+});
+
+test("a blank, zero or odd quantity blocks until it's settled, and is kept with the job", () => {
+  for (const [v, ok] of [["", false], ["0", false], ["-2", false], ["2.5", false], ["two", false], ["3", true], ["3.0", true]]) {
+    const { parts, ctx } = setup([["C", "Side", ["1", "1", "1", "1"], { qty: v }]]);
+    const issue = checks(parts, ctx).find(i => i.kind === "qty");
+    assert.equal(!issue, ok, `quantity "${v}"`);
+    assert.equal(parts[0].qty, ok ? 3 : 1);
+    if (ok) continue;
+    assert.equal(issue.level, "bad");
+    editPart(ctx.job, parts[0], o => { o.qtyOk = true; });
+    assert.equal(kinds(parts, ctx).includes("qty"), false);
+    assert.equal(reconcileJob(ctx.job, parts).job.over[parts[0].id].qtyOk, true);
+  }
+});

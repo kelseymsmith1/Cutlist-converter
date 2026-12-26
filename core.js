@@ -47,7 +47,7 @@ export function readParts(text) {
     mat: col("Material Name"), rot: col("Can Rotate"), model: col("Model"),
     eb: [col("EB Bottom"), col("EB Top"), col("EB Left"), col("EB Right")], band: col("Banding"),
   };
-  const need = { Description: C.desc, Thickness: C.t, Width: C.w, "Length(w/Grain)": C.l, "Material Name": C.mat };
+  const need = { Description: C.desc, Copies: C.qty, Thickness: C.t, Width: C.w, "Length(w/Grain)": C.l, "Material Name": C.mat };
   const miss = Object.entries(need).filter(([, i]) => i < 0).map(([n]) => n);
   if (miss.length) throw new Error("This doesn't look like a CabinetSense cutlist. Missing column: " + miss.join(", ") + ".");
 
@@ -70,7 +70,9 @@ export function readParts(text) {
       id: n ? base + "-" + n : base,
       cab,
       name,
-      qty: parseInt(g(C.qty)) || 1,
+      // A blank, zero or odd quantity counts as 1 here, but blocks the order until it's settled.
+      qty: goodQty(g(C.qty)) ? parseFloat(g(C.qty)) : 1,
+      ...(goodQty(g(C.qty)) ? {} : { badQty: g(C.qty) || "blank" }),
       raw,
       t: round(raw.t), l: round(raw.l), w: round(raw.w),
       mat,
@@ -82,6 +84,8 @@ export function readParts(text) {
   });
   return parts;
 }
+const goodQty = s => /^\d+(\.0+)?$/.test(s) && parseFloat(s) > 0;
+export const qtyUnsettled = (p, job) => !!p.badQty && !job.over[p.id]?.qtyOk;
 // cyrb53: a small 53-bit string hash, written out in base 36 (letters and digits only).
 function hash(str) {
   let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
@@ -214,10 +218,11 @@ export function editPart(job, p, fn) {
   if (o.edges && o.edges.every(v => v == null)) delete o.edges;
   if (!o.code) delete o.code;
   if (!o.none) delete o.none;
+  if (!o.qtyOk) delete o.qtyOk;
   if (!o.spray) delete o.spray;
   if (!o.removed) delete o.removed;
   delete o.csv;
-  if (!o.code && !o.edges && !o.none && !o.name && !o.spray && !o.removed) delete job.over[p.id];
+  if (!o.code && !o.edges && !o.none && !o.qtyOk && !o.name && !o.spray && !o.removed) delete job.over[p.id];
   else job.over[p.id] = { ...o, csv: { cab: p.cab, name: p.name } };
 }
 
@@ -262,6 +267,15 @@ export function checks(parts, ctx) {
   const noCode = new Map();
   for (const p of live) if (!R.get(p.id).code) { const k = matKey(p); noCode.set(k, (noCode.get(k) || 0) + p.qty); }
   for (const [k, n] of noCode) { const [m, t] = k.split("|"); out.push({ id: "mat:" + k, level: "bad", kind: "material", text: `"${m}" (${t} mm) has no CWorkshop code`, detail: `${n} part${n > 1 ? "s" : ""}`, parts: live.filter(p => matKey(p) === k).map(p => p.id) }); }
+
+  // Codes that aren't in CWorkshop's catalogue, if we have it
+  const unknown = new Map();
+  if (ctx.catByCode.size) for (const p of live) { const r = R.get(p.id); if (r.code && !r.decor) unknown.set(r.code, [...(unknown.get(r.code) || []), p]); }
+  else if (live.some(p => R.get(p.id).code)) out.push({ id: "nocat", level: "warn", kind: "nocat", text: "The CWorkshop catalogue didn't load, so board codes haven't been checked" });
+  for (const [code, ps] of unknown) { const n = ps.reduce((a, p) => a + p.qty, 0); out.push({ id: "code:" + code, level: "bad", kind: "code", text: `${code} isn't in the CWorkshop catalogue. Check the code`, detail: `${n} part${n > 1 ? "s" : ""}`, parts: ps.map(p => p.id) }); }
+
+  // Quantities the CSV doesn't give
+  for (const p of live) if (qtyUnsettled(p, ctx.job)) out.push({ id: "qty:" + p.id, level: "bad", kind: "qty", text: `${label(p, R)}: the quantity in the CSV is ${p.badQty}`, detail: "Use 1, remove the part, or fix it in CabinetSense", parts: [p.id] });
 
   // 2. Edges with no tape decided (unknown board)
   for (const p of live) if (R.get(p.id).edges.some(e => e.src === "missing") && R.get(p.id).code)

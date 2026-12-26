@@ -1,4 +1,4 @@
-import { readParts, matKey, autoMatch as matchBoards, suggestTape, resolve, checks, exportRows, exportCSV, exportItems, sprayList, description, roundedCount, hasTape, SCRIBE, codeMatchesTape, editPart, reconcileJob, inOrder, isRemoved, JOB_KEY, groupParts, isSectionRow, LOOSE, TAPES, tapesOn, boardAt, isScribeCode, EDGE_NAMES, XLSX_HEADERS } from "./core.js";
+import { readParts, matKey, autoMatch as matchBoards, suggestTape, resolve, checks, exportRows, exportCSV, exportItems, sprayList, description, roundedCount, hasTape, SCRIBE, codeMatchesTape, editPart, reconcileJob, inOrder, isRemoved, qtyUnsettled, JOB_KEY, groupParts, isSectionRow, LOOSE, TAPES, tapesOn, boardAt, isScribeCode, EDGE_NAMES, XLSX_HEADERS } from "./core.js";
 import { SPRAY_TYPES, SHEENS, surfacesIn, surfaceFor, sprayChoices, sprayLabel, sprayTotals, sprayedArea, coreKey } from "./spray.js";
 import { FARROW_AND_BALL } from "./paints.js";
 import { initSend } from "./send.js";
@@ -131,7 +131,7 @@ function renderMaterials() {
     const status = mm.skip ? `<span class="sub">Not ordering from CWorkshop</span>`
       : !mm.code ? `<span class="pill bad">Choose a board</span>`
       : d ? `<span class="sub">${esc(d.name)} · ${esc(d.brand)} · ${esc(d.core)}${mm.auto ? ' · <span class="pill muted">matched automatically</span>' : ""}</span>`
-      : `<span class="pill warn">Not in the CWorkshop catalogue. Check the code.</span>`;
+      : `<span class="pill ${catalogue.length ? "bad" : "warn"}">${catalogue.length ? "Not in the CWorkshop catalogue. Check the code." : "Not checked: the catalogue didn't load."}</span>`;
     return `<tr class="${mm.skip ? "off" : ""}">
       <td><input type="checkbox" id="mo${i}" class="mOrder" data-k="${esc(k)}" ${mm.skip ? "" : "checked"} aria-label="Order ${esc(m.name)}"></td>
       <td>${esc(m.name || "(no material)")}</td><td class="num">${m.t}</td><td class="num">${m.n}</td>
@@ -207,6 +207,7 @@ function renderChecks() {
     $("issues").innerHTML = lastIssues.map(i => `<li class="${i.level}"><span class="txt">${esc(i.text)}${i.detail ? ` <span class="sub">${esc(i.detail)}</span>` : ""}</span>
       ${i.parts?.length ? `<button class="btn small" data-show="${esc(i.parts.join(","))}" type="button">Show</button>` : ""}
       ${i.canMarkNone ? `<button class="btn small" data-none="${esc(i.parts[0])}" type="button">No banding needed</button>` : ""}
+      ${i.kind === "qty" ? `<button class="btn small" data-qty="${esc(i.parts[0])}" type="button">Use 1</button><button class="btn small" data-qtyrm="${esc(i.parts[0])}" type="button">Remove part</button>` : ""}
       ${i.fix ? `<button class="btn small" data-fix="${esc(i.id)}" type="button">${i.fix.to === "0" ? "Remove the tape" : `Use ${esc(i.fix.to)}`}</button>` : ""}
       ${i.kind === "live" ? `<button class="btn small" data-retry type="button">Try again</button>` : ""}
       ${i.for === "spray" ? '<span class="sub">spray list only</span>' : ""}
@@ -250,7 +251,7 @@ function renderParts() {
         <td class="chk"><input type="checkbox" class="pSel" data-id="${p.id}" ${selected.has(p.id) ? "checked" : ""} aria-label="Select ${esc(r.name)}"></td>
         <td>${nameCell}</td>
         <td><span class="mono">${esc(r.skip ? "not ordered" : r.code || "—")}</span>${ov.code ? ' <span class="pill muted">changed</span>' : ""}</td>
-        <td class="num">${p.t}</td><td class="num">${p.l}${p.grain ? '<span class="grain" title="Grain direction matters">↕</span>' : ""}</td><td class="num">${p.w}</td><td class="num">${p.qty}</td>
+        <td class="num">${p.t}</td><td class="num">${p.l}${p.grain ? '<span class="grain" title="Grain direction matters">↕</span>' : ""}</td><td class="num">${p.w}</td><td class="num">${qtyUnsettled(p, job) ? '<span class="pill bad">?</span>' : p.qty}</td>
         ${r.edges.map((e, i) => {
           const cls = e.src === "missing" ? "missing" : e.src === "edit" ? "edit" : e.src === "suggest" ? "suggest" : e.src === "rule" ? "rule" : "";
           const v = e.v == null ? "?" : e.v === "0" ? "–" : e.v === SCRIBE ? "Scr" : e.v;
@@ -324,14 +325,14 @@ function setSpray(id, v) {
 function setOver(id, fn) { editPart(job, partById(id), fn); }
 
 /* removing parts from the order: no popup, a toast with Undo instead */
-function removeParts(ids) {
+function removeParts(ids, moveFocus = true) {
   if (!ids.length) return;
   const before = Object.fromEntries(ids.map(id => [id, job.over[id]])); // exactly as they were, for Undo
   const next = nextRemoveButton(ids);
   ids.forEach(id => { setOver(id, o => { o.removed = true; }); selected.delete(id); });
   if (ids.includes(editingName)) editingName = null;
   saveJob(); render();
-  (next && document.querySelector(`.pRemove[data-id="${next}"]`) || $("selAll")).focus();
+  if (moveFocus) (next && document.querySelector(`.pRemove[data-id="${next}"]`) || $("selAll")).focus();
   const n = ids.length;
   toast(`${n} part${n > 1 ? "s" : ""} removed from the order.`, { label: "Undo", fn: () => {
     for (const [id, o] of Object.entries(before)) { if (o) job.over[id] = o; else delete job.over[id]; }
@@ -422,6 +423,8 @@ document.addEventListener("click", e => {
   else if (t.id === "dropDismiss") $("dropNotice").hidden = true;
   else if (t.dataset.show) showParts(t.dataset.show.split(","));
   else if (t.dataset.none) { setOver(t.dataset.none, o => { o.none = true; }); saveJob(); render(); }
+  else if (t.dataset.qty) { setOver(t.dataset.qty, o => { o.qtyOk = true; }); saveJob(); render(); }
+  else if (t.dataset.qtyrm) removeParts([t.dataset.qtyrm], false); // stay at Checks
   else if (t.dataset.confirm) setSurface(t.dataset.confirm, {});
   else if (t.dataset.fix) fixTape(lastIssues.find(i => i.id === t.dataset.fix));
   else if ("retry" in t.dataset) { for (const [k, v] of boards) if (!v) boards.delete(k); render(); }
@@ -462,7 +465,7 @@ $("bkSetEdges").onclick = () => {
 $("bkSetBoard").onclick = () => {
   const code = codeFromInput($("bkBoard").value);
   if (!code) { toast("Choose a board first."); return; }
-  if (catalogue.length && !catByCode.has(code)) toast(`${code} isn't in the CWorkshop catalogue. Set anyway.`);
+  if (catalogue.length && !catByCode.has(code)) toast(`${code} isn't in the CWorkshop catalogue, so it needs fixing before you send.`);
   selected.forEach(id => setOver(id, o => { o.code = code; }));
   saveJob(); render();
 };
